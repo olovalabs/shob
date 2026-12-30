@@ -68,7 +68,7 @@ impl AppState {
         }
         let Some(pane) = self.active_session().and_then(|session| self.one_mode_pane(session)) else { return; };
         let chat = &pane.chat;
-        if !chat.active || chat.running || chat.auth.is_some() || chat.has_inline_worker() { return; }
+        if !chat.active || chat.running || chat.auth.is_some() { return; }
         let Some(model) = chat.selected_model.as_ref().filter(|model| model.is_acp()) else { return; };
         let cwd = self.agent_working_directory_ref(pane);
         if !cwd.is_absolute() || chat.acp_effort(&self.agent_catalog, Some(cwd)).is_some()
@@ -184,7 +184,7 @@ impl AppState {
                         }
                     }
                     let mut display_changed = false;
-                    let showing_transcript = pane.chat.view_visible.get() && !pane.chat.has_inline_worker();
+                    let showing_transcript = pane.chat.view_visible.get();
                     if let Some(auth) = pane.chat.auth.as_mut() {
                         if let Some(receiver) = &auth.provider_operation {
                             let result = match receiver.try_recv() {
@@ -581,6 +581,14 @@ impl AppState {
                         if closed {
                             pane.chat.cwd = None;
                             pane.chat.extensions = runtime_ui::Extensions::default();
+                            pane.chat.worker_poll.take();
+                            if !pane.chat.worker_tabs.is_empty() {
+                                let failed = pane.chat.bridge_needs_context && pane.chat.worker_hub.session.is_empty();
+                                pane.chat.worker_hub = Default::default();
+                                pane.chat.worker_hub_error = failed.then(|| "Could not resume the saved agent session.".into());
+                                pane.chat.notify_worker_view(cx);
+                                changed = true;
+                            }
                         } else {
                             pane.chat.bridge = Some(bridge);
                         }
@@ -915,6 +923,9 @@ impl AppState {
                         pane.chat.bridge_model = None;
                         pane.chat.bridge_resume = None;
                         pane.chat.bridge_needs_context = true;
+                        pane.chat.worker_poll.take();
+                        pane.chat.worker_hub = Default::default();
+                        pane.chat.worker_hub_error = None;
                         pane.chat.extensions = runtime_ui::Extensions::default();
                         Some(bridge)
                     } else {
@@ -1003,7 +1014,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.chat.has_inline_worker() || pane.clipboard_image_pending || pane.input_submitting {
+        if pane.clipboard_image_pending || pane.input_submitting {
             return;
         }
         if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
@@ -1178,13 +1189,12 @@ impl AppState {
             return;
         }
         match command.as_str() {
-            "/settings" | "/hotkeys" | "/skills" | "/context" | "/export" | "/resume" | "/subagents" | "/stop" => {
+            "/settings" | "/hotkeys" | "/skills" | "/context" | "/export" | "/resume" | "/stop" => {
                 set_input_text(&input, String::new(), window, cx);
                 match command.as_str() {
                     "/context" => self.show_context_tab(pane_id, window, cx),
                     "/export" => self.export_context(pane_id, window, cx),
                     "/resume" => self.open_sidebar_search(window, cx),
-                    "/subagents" => self.show_subagents_tab(pane_id, window, cx),
                     "/stop" => {
                         if let Err(error) = self.stop_chat_turn(pane_id, cx) {
                             window.push_notification(Notification::new().message(error).with_type(NotificationType::Error), cx);

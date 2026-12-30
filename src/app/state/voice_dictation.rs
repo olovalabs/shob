@@ -424,9 +424,7 @@ impl AppState {
         self.active_view == ActiveView::Workspace
             && self.focused_pane_id == Some(session.pane)
             && self.pane_ref(session.pane).is_some_and(|pane| {
-                pane.generation == session.generation
-                    && pane.chat.active
-                    && !pane.chat.has_inline_worker()
+                pane.generation == session.generation && pane.chat.active
             })
     }
 
@@ -476,7 +474,7 @@ impl AppState {
             return;
         };
         let Some(pane) = self.pane_ref(pane_id).filter(|pane| {
-            pane.chat.active && !pane.chat.has_inline_worker() && pane.chat.auth.is_none()
+            pane.chat.active && pane.chat.auth.is_none()
         }) else {
             return;
         };

@@ -306,8 +306,12 @@ impl ChatTool {
         }
     }
 
+    fn is_worker_tool(&self) -> bool {
+        !self.workers.is_empty() || is_agent_tool(&self.name) || self.name.eq_ignore_ascii_case("wait")
+    }
+
     fn groups_with_activity(&self) -> bool {
-        !self.drafting && self.name != "codemode" && !chat_batch::is_batch(&self.name)
+        !self.is_worker_tool() && !self.drafting && self.name != "codemode" && !chat_batch::is_batch(&self.name)
             && self.images.is_empty() && self.structured.is_none() && self.diagnostics.is_empty()
             && !tool_file_activity::is_glob(&self.name) && self.lsp_report.is_none()
     }
@@ -777,16 +781,9 @@ fn title_case(value: &str) -> String {
 }
 
 fn is_agent_tool(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "task"
-            | "subagent"
-            | "agent"
-            | "delegate"
-            | "delegate_task"
-            | "spawn_agent"
-            | "spawn_subagent"
-    )
+    ["task", "subagent", "agent", "delegate", "delegate_task", "spawn_agent", "spawn_subagent"]
+        .iter()
+        .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
 fn is_shell_tool(name: &str) -> bool {

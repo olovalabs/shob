@@ -528,24 +528,141 @@ impl AppState {
         use crate::agent_protocol::task_list::TaskStatus;
         use gpui_component::{Icon, IconName, spinner::Spinner};
 
-        if !pane.chat.active || pane.chat.has_inline_worker() {
+        if !pane.chat.active {
             return None;
         }
         let checklist = &pane.chat.checklist;
         let list = checklist.list.as_ref()?;
         let pane_id = pane.id;
-        if task_list_completed(list) && checklist.dismissal.is_none() {
+        let total = list.tasks.len();
+        let completed = list.tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Completed)
+            .count();
+        if total == 0 || (completed == total && checklist.dismissal.is_none()) {
             return None;
         }
+
+        // A phase heading belongs to its first row so scroll indices stay task-based.
+        let mut phases = list.phases.iter().peekable();
+        let rows = list.tasks.iter().enumerate().map(|(index, task)| {
+            let heading = phases.next_if(|phase| phase.start == index);
+            let last = index + 1 == total || phases.peek().is_some_and(|p| p.start == index + 1);
+            let status = match task.status {
+                TaskStatus::InProgress if !pane.chat.running => TaskStatus::Pending,
+                status => status,
+            };
+            let marker = match status {
+                TaskStatus::Completed => Icon::new(IconName::Check)
+                    .with_size(px(13.0))
+                    .text_color(tokens.text_muted)
+                    .into_any_element(),
+                TaskStatus::InProgress => Spinner::new()
+                    .icon(Icon::new(IconName::LoaderCircle))
+                    .with_size(px(13.0))
+                    .color(tokens.link)
+                    .into_any_element(),
+                TaskStatus::Pending => div()
+                    .size(px(9.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(tokens.text_muted)
+                    .into_any_element(),
+            };
+            div()
+                .id(("agent-task", index))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .when_some(heading, |row, phase| {
+                    row.child(
+                        div()
+                            .pt(px(3.0))
+                            .text_color(tokens.text_primary)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(phase.name.clone()),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(4.0))
+                        .rounded(px(4.0))
+                        .text_color(match status {
+                            TaskStatus::Completed => tokens.text_muted,
+                            TaskStatus::Pending => tokens.text_secondary,
+                            TaskStatus::InProgress => tokens.link,
+                        })
+                        .when(status == TaskStatus::InProgress, |row| {
+                            row.bg(tokens.link.opacity(0.09))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                        })
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_color(tokens.text_muted)
+                                .child(if last { "└─" } else { "├─" }),
+                        )
+                        .child(
+                            div()
+                                .id("task-status")
+                                .debug_selector(move || match status {
+                                    TaskStatus::Pending => "agent-task-pending".to_string(),
+                                    TaskStatus::InProgress => "agent-task-running".to_string(),
+                                    TaskStatus::Completed => "agent-task-completed".to_string(),
+                                })
+                                .flex_none()
+                                .w(px(14.0))
+                                .h(px(18.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(marker),
+                        )
+                        .child(div().flex_1().min_w_0().child(task.text.clone())),
+                )
+        });
         Some(
             div()
-                .id(("agent-task-list", pane.id))
-                .debug_selector(|| "agent-task-list".to_string())
+                .id(("agent-task-panel", pane_id))
                 .w_full()
                 .flex_none()
-                .max_h(px(152.0))
-                .overflow_y_scroll()
-                .track_scroll(&checklist.scroll)
+                .flex()
+                .flex_col()
+                .px(px(10.0))
+                .py(px(6.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(tokens.border_subtle)
+                .bg(tokens.pane_bg)
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(tokens.text_primary)
+                        .child("TODO")
+                        .child(
+                            div()
+                                .text_color(tokens.text_secondary)
+                                .child(format!("{completed}/{total}")),
+                        ),
+                )
+                .child(
+                    div()
+                        .id(("agent-task-list", pane.id))
+                        .debug_selector(|| "agent-task-list".to_string())
+                        .max_h(px(120.0))
+                        .overflow_y_scroll()
+                        .track_scroll(&checklist.scroll)
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
                 .hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
                 .on_hover(cx.listener(move |this, hovered, _, cx| {
                     let Some(pane) = this.pane_mut(pane_id) else {
@@ -561,81 +678,6 @@ impl AppState {
                         checklist.scroll.scroll_to_item(index);
                         cx.notify();
                     }
-                }))
-                .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .px(px(11.0))
-                .py(px(8.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(tokens.border_subtle)
-                .bg(tokens.pane_bg)
-                .text_size(px(13.0))
-                .children(list.tasks.iter().enumerate().map(|(index, task)| {
-                    let status = match task.status {
-                        TaskStatus::InProgress if !pane.chat.running => TaskStatus::Pending,
-                        status => status,
-                    };
-                    let marker = match status {
-                        TaskStatus::Completed => div()
-                            .size(px(14.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(tokens.text_secondary)
-                            .child(
-                                Icon::new(IconName::Check)
-                                    .with_size(px(11.0))
-                                    .text_color(tokens.pane_bg),
-                            )
-                            .into_any_element(),
-                        TaskStatus::InProgress => Spinner::new()
-                            .icon(Icon::new(IconName::LoaderCircle))
-                            .with_size(px(14.0))
-                            .color(tokens.text_secondary)
-                            .into_any_element(),
-                        TaskStatus::Pending => div()
-                            .size(px(13.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_dashed()
-                            .border_color(tokens.text_muted)
-                            .into_any_element(),
-                    };
-                    div()
-                        .id(("agent-task", index))
-                        .flex()
-                        .flex_none()
-                        .items_start()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .id("task-status")
-                                .debug_selector(move || match status {
-                                    TaskStatus::Pending => "agent-task-pending".to_string(),
-                                    TaskStatus::InProgress => "agent-task-running".to_string(),
-                                    TaskStatus::Completed => "agent-task-completed".to_string(),
-                                })
-                                .flex_none()
-                                .size(px(16.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(marker),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(if task.status == TaskStatus::Completed {
-                                    tokens.text_secondary
-                                } else {
-                                    tokens.text_primary
-                                })
-                                .child(task.text.clone()),
-                        )
                 })),
         )
     }

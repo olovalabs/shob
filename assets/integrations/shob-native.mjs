@@ -31,6 +31,13 @@ export default function (pi) {
     }
     const identity = "You are Shob. When asked your name or agent identity, answer Shob, not OMP or Pi.";
     const instructions = suffix ? [suffix, identity] : [identity];
+    const tools = pi.getActiveTools();
+    if (tools.includes("todo")) {
+      instructions.push("Shob shows todo updates live. For multi-step work, use todo with short, concrete steps, group related steps into named phases, and update progress as work happens. Mark steps complete only after verifying the outcome. Skip the checklist for simple requests.");
+    }
+    if (tools.includes("task")) {
+      instructions.push("Shob shows each task worker by name and activity. When independent work benefits from parallelism, use short distinct worker names, put shared constraints in context, and give each worker a specific outcome and non-overlapping scope. Integrate and verify results before reporting success.");
+    }
     return { systemPrompt: Array.isArray(event.systemPrompt)
       ? [...event.systemPrompt, ...instructions]
       : [event.systemPrompt, ...instructions].join("\n\n") };

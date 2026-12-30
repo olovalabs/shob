@@ -39,9 +39,9 @@ impl AppState {
     fn management_binding(&self, pane_id: usize) -> Result<(ManageBinding, bool), String> {
         let pane = self
             .pane_ref(pane_id)
-            .filter(|pane| Self::thread_pane_is_chat(pane) && !pane.chat.has_inline_worker())
+            .filter(|pane| Self::thread_pane_is_chat(pane))
             .filter(|_| !self.clear_data_running && self.thread_is_open(pane_id))
-            .ok_or("That chat is unavailable. Return to the parent chat if viewing a worker.")?;
+            .ok_or("That chat is unavailable.")?;
         let chat = &pane.chat;
         if chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
             return Err("This panel requires the bundled agent.".into());

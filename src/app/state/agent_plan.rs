@@ -9,7 +9,7 @@ impl AppState {
 
     fn toggle_plan_mode(&mut self, pane_id: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
-            pane.chat.active && !pane.chat.running && !pane.chat.plan_transition && !pane.chat.has_inline_worker()
+            pane.chat.active && !pane.chat.running && !pane.chat.plan_transition
         }) else {
             return;
         };
@@ -127,7 +127,6 @@ impl AppState {
                     && pane.chat.plan_mode
                     && !pane.chat.plan_transition
                     && !pane.chat.visible_running()
-                    && !pane.chat.has_inline_worker()
                     && pane.chat.requests.is_empty()
                     && pane.chat.auth.is_none()
                     && !pane.input_submitting
@@ -440,9 +439,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let mut tabs = self.ordered_tool_panel_tabs(pane_id);
-        let Some(pane) = self.pane_mut(pane_id).filter(|pane| {
-            pane.chat.conversation_key == conversation && !pane.chat.has_inline_worker()
-        }) else {
+        let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.conversation_key == conversation) else {
             return;
         };
         if !Self::set_plan_tab_revision(pane, row, cx) {
@@ -472,7 +469,7 @@ impl AppState {
             .filter(|pane| pane.chat.plan_tab.is_some())
         {
             pane.context_tab_selected = false;
-            pane.subagents_tab_selected = false;
+            pane.chat.worker_selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             if let Some(position) = position {
@@ -486,12 +483,16 @@ impl AppState {
         }
     }
 
-    fn close_plan_tab(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+    fn close_plan_tab(&mut self, pane_id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.pane_mut(pane_id) {
+            let selected = pane.chat.plan_tab_selected;
             Self::set_plan_tab_selected(pane, false, cx);
             pane.chat.plan_tab = None;
             pane.chat.plan_view = agent_plan::View::default();
             pane.tool_panel_order.retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
+            if selected {
+                self.select_remaining_tool_panel(pane_id, window, cx);
+            }
             cx.notify();
         }
     }
@@ -712,7 +713,7 @@ impl AppState {
                     "icons/x.svg",
                     11.0,
                     &tokens,
-                    cx.listener(move |this, _, _, cx| this.close_plan_tab(id, cx)),
+                    cx.listener(move |this, _, window, cx| this.close_plan_tab(id, window, cx)),
                 )
                 .debug_selector(|| "close-plan-tab".into()),
             )
@@ -735,10 +736,16 @@ impl AppState {
             .size_full()
             .p(px(4.0))
             .child(self.render_terminal_pane(pane, maximized, window, cx));
-        if !pane.chat.active || !pane.chat.plan_tab_selected || pane.tool_panel_hidden {
+        if !pane.chat.active || pane.tool_panel_hidden {
             return view.into_any_element();
         }
-        let tokens = self.tokens(cx);
+        let surface = if pane.chat.selected_worker_key().is_some() {
+            self.render_worker_panel(pane, cx)
+        } else if pane.chat.plan_tab_selected {
+            self.render_plan_surface(pane, window, cx)
+        } else {
+            return view.into_any_element();
+        };
         h_resizable(("split-pane-plan", pane.id))
             .child(resizable_panel().child(view))
             .child(
@@ -747,22 +754,9 @@ impl AppState {
                         .size_full()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .h(px(36.0))
-                                .flex()
-                                .items_center()
-                                .px(px(7.0))
-                                .border_b_1()
-                                .border_color(tokens.border_subtle)
-                                .child(self.render_plan_tab(pane, true, tokens, cx)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .child(self.render_plan_surface(pane, window, cx)),
-                        ),
+                        .overflow_hidden()
+                        .child(self.render_tool_panel_tabs(pane, None, false, cx))
+                        .child(div().flex_1().min_h_0().overflow_hidden().child(surface)),
                 ),
             )
             .into_any_element()

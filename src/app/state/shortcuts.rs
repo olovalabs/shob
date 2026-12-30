@@ -169,13 +169,22 @@ impl AppState {
             .iter()
             .any(|context| context.contains("ShobFiles"));
         let agent = !terminal && !in_files && pane.is_some_and(|pane| pane.chat.active);
-        let worker = pane.is_some_and(|pane| pane.chat.has_inline_worker());
         let completion = pane.is_some_and(|pane| pane.completion_menu.is_some());
         let has_pane = pane.is_some();
         let regular_layout = pane_id.is_some_and(|id| !self.pane_uses_agent_layout(id));
         let tool_panel = pane_id.and_then(|id| self.tool_panel_owner(id)).is_some();
         let running = pane.is_some_and(|pane| pane.chat.running);
         let prompt_focused = prompt.is_some();
+        let worker = if event.context_stack.iter().any(|context| context.contains("WorkerComposer")) {
+            self.active_session().and_then(|session| session.panes.iter().find_map(|pane| {
+                let key = pane.chat.selected_worker_key()?;
+                let tab = pane.chat.worker_tabs.iter().find(|tab| tab.key == key)?;
+                let (input, _) = tab.composer.editor.get()?;
+                input.read(cx).focus_handle().is_focused(window).then(|| (pane.id, key, input.clone()))
+            }))
+        } else {
+            None
+        };
         let inline = prompt.is_some_and(|input| input.has_inline_completion());
         let empty = prompt.is_some_and(|input| input.text().len() == 0);
         let history_boundary = prompt.is_some_and(|input| {
@@ -241,10 +250,9 @@ impl AppState {
                 let in_scope = match command.scope() {
                     ShortcutScope::Global => true,
                     ShortcutScope::Workspace => workspace,
-                    ShortcutScope::Agent => {
-                        workspace && agent && !worker && (!editable || prompt_focused)
-                    }
-                    ShortcutScope::Prompt => workspace && prompt_focused && !worker,
+                    ShortcutScope::Agent => workspace && agent && (!editable || prompt_focused),
+                    ShortcutScope::Prompt => workspace && (prompt_focused
+                        || worker.is_some() && matches!(command, Submit | Newline)),
                     ShortcutScope::ShellPrompt => workspace && prompt_focused && !agent,
                     ShortcutScope::Terminal => workspace && terminal,
                     ShortcutScope::Files => workspace && in_files && has_pane,
@@ -291,6 +299,21 @@ impl AppState {
             ShortcutMatch::None => {}
             ShortcutMatch::Pending => self.consume_shortcut(cx),
             ShortcutMatch::Run(command) => {
+                if let Some((pane, key, input)) = worker {
+                    match command {
+                        Shortcut::Submit => {
+                            self.consume_shortcut(cx);
+                            ComposerTarget::Worker { pane, key }.submit(self, window, cx);
+                            return;
+                        }
+                        Shortcut::Newline => {
+                            self.consume_shortcut(cx);
+                            input.update(cx, |state, cx| state.insert("\n", window, cx));
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 let handled = self.run_shortcut(command, window, cx);
                 if handled {
                     self.consume_shortcut(cx);

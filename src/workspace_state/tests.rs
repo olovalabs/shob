@@ -103,7 +103,20 @@ fn full_workspace_roundtrips() {
                         queued_messages: vec!["First".into(), "Second".into()],
                         command_history: vec!["cargo test".into()],
                         chat_active: true,
-                        tool_panel_order: vec![ToolPanelTab::Pane(5), ToolPanelTab::Context],
+                        tool_panel_order: vec![
+                            ToolPanelTab::Pane(5),
+                            ToolPanelTab::Worker(2),
+                            ToolPanelTab::Context,
+                        ],
+                        subagents: Some(SavedWorkerView {
+                            tabs: vec![SavedWorkerTab {
+                                key: 2,
+                                index: 11,
+                                id: "Review".into(),
+                                draft: "Check this\nbefore sending".into(),
+                            }],
+                            ..Default::default()
+                        }),
                         context_tab_open: true,
                         context_tab_selected: true,
                         chat: SavedChat {
@@ -275,7 +288,9 @@ fn load_repairs_duplicate_and_out_of_range_ids_without_losing_drafts() {
                 "id": 2, "focused_pane": 3, "maximized_pane_id": huge,
                 "panes": [{"id": 3, "draft": "keep me", "tool_panel_tab": huge,
                            "context_tab_open": true,
-                           "tool_panel_order": [{"pane": huge}, "retired", "plan", "context",
+                           "subagents": {"open": true, "selected": true,
+                                         "worker_index": 4, "worker_id": "review"},
+                           "tool_panel_order": [{"pane": huge}, "retired", "plan", "context", "subagents",
                                                 {"pane": huge}, {"pane": 999}]},
                           {"id": huge, "tool_panel_owner": 3}],
                 "tree": {"type": "split", "id": huge,
@@ -295,6 +310,13 @@ fn load_repairs_duplicate_and_out_of_range_ids_without_losing_drafts() {
     };
     assert_ne!(pane.id, first.sessions[0].panes[0].id);
     assert_eq!(pane.draft, "keep me");
+    let worker = pane.subagents.as_ref().unwrap();
+    assert_eq!(worker.worker_index, Some(4));
+    assert_eq!(worker.worker_id.as_deref(), Some("review"));
+    assert_eq!(
+        serde_json::to_value(worker).unwrap(),
+        serde_json::json!({"worker_index": 4, "worker_id": "review"})
+    );
     assert_eq!(pane.tool_panel_tab, Some(panel.id));
     assert_eq!(
         pane.tool_panel_order,

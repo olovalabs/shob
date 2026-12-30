@@ -267,13 +267,12 @@ impl AppState {
                         let workspace_width = _window.viewport_size().width - sidebar_width;
                         let split = self.chat_split_widths(pane, workspace_width);
                         let wide = workspace_width >= px(1360.0) && split.is_none();
+                        let empty_chat = pane.chat.visible_messages().is_empty();
                         let info_visible = if wide {
-                            pane.chat.info_open.unwrap_or(!pane.chat.visible_messages().is_empty() || pane.chat.has_inline_worker())
+                            pane.chat.info_open.unwrap_or(!empty_chat)
                         } else {
                             pane.chat.info_open_compact
                         };
-                        let empty_chat = pane.chat.visible_messages().is_empty()
-                            && !pane.chat.has_inline_worker();
                         let call_panel = self.voice_call_panel(pane);
                         let show_welcome = empty_chat && call_panel.is_none();
                         let show_backdrop = empty_chat
@@ -361,18 +360,13 @@ impl AppState {
                                     ),
                             )
                             .when(
-                                info_visible
-                                    && (!pane.chat.visible_messages().is_empty()
-                                        || pane.chat.has_inline_worker()
-                                        || pane.chat.info_open == Some(true)
-                                        || pane.chat.info_open_compact),
+                                info_visible,
                                 |view| {
-                                    view.child(self.render_focused_agent_info(pane, _window, cx))
+                                    view.child(self.render_focused_agent_info(pane, cx))
                                 },
                             ))
                             .when(
-                                !pane.chat.has_inline_worker()
-                                    && !pane.chat.visible_messages().is_empty(),
+                                !empty_chat,
                                 |view| {
                                     let transcript = pane.chat.view.borrow();
                                     let Some(transcript) = transcript.as_ref() else {
@@ -399,14 +393,11 @@ impl AppState {
                         if let Some((width, chat_width)) = split {
                             let panel = self.active_tool_panel(pane);
                             let plan_selected = pane.chat.plan_tab_selected && pane.tool_panel_chooser.is_none();
-                            let subagents_selected = pane.subagents_tab_open
-                                && !plan_selected
-                                && pane.tool_panel_chooser.is_none()
-                                && panel.is_none()
-                                && (pane.subagents_tab_selected || !pane.context_tab_open);
+                            let worker_selected = pane.chat.selected_worker_key().is_some()
+                                && pane.tool_panel_chooser.is_none();
                             let context_selected = pane.context_tab_open
                                 && !plan_selected
-                                && !subagents_selected
+                                && !worker_selected
                                 && pane.tool_panel_chooser.is_none()
                                 && panel.is_none();
                             let panel_owner = pane.id;
@@ -416,10 +407,10 @@ impl AppState {
                                     self.render_tool_panel_chooser(pane, focus, cx)
                                         .into_any_element(),
                                 )
+                            } else if worker_selected {
+                                Some(self.render_worker_panel(pane, cx))
                             } else if plan_selected {
                                 Some(self.render_plan_surface(pane, _window, cx))
-                            } else if subagents_selected {
-                                Some(self.render_subagents_surface(pane, _window, cx))
                             } else if context_selected {
                                 Some(self.render_context_surface(
                                     pane,
@@ -451,7 +442,6 @@ impl AppState {
                                             pane,
                                             panel.map(|tab| tab.id),
                                             context_selected,
-                                            subagents_selected,
                                             cx,
                                         ))
                                         .child(

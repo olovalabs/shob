@@ -323,7 +323,7 @@ The Context panel shows usage reported by the CLI; fields the CLI doesn’t repo
 
 The usage line shows conversation totals as the provider reports them: **↑** uncached input, **↓** output, **R** cache reads, **W** cache writes, **CH** cache hit rate, and estimated USD cost. Cache hit rate is reads divided by all prompt tokens (input + reads + writes). Hover for exact counts and reasoning tokens when available. Some providers only send counts when a response finishes.
 
-The **Context** surface is available before the first reply. The context ring appears when a model first reports tokens used, even before the turn ends. Click the ring to inspect usage, context categories, estimated transcript sizes, output rate, cache hits and per-model costs. Unavailable values show as `—`. Inspect raw transcript records or export the conversation as JSON or offline HTML. Exports may contain private prompts and tool output. **Subagents** appears in the surface picker once the conversation has workers.
+The **Context** surface is available before the first reply. The context ring appears when a model first reports tokens used, even before the turn ends. Click the ring to inspect usage, context categories, estimated transcript sizes, output rate, cache hits and per-model costs. Unavailable values show as `—`. Inspect raw transcript records or export the conversation as JSON or offline HTML. Exports may contain private prompts and tool output.
 
 Ask naturally in Agent chat, for example `Open http://localhost:3000 and check that the sign-in form renders`. The agent can use the built-in Browser when needed outside Plan Mode. `@browser` is optional. **Browser actions, including clicks and form submissions, run without Shob confirmation** even in **Ask for approval** mode. Other tools, including the shell, still follow the chat's approval mode. External adapters may enforce their own permissions.
 
@@ -357,7 +357,7 @@ Only load extensions you trust. Shob checks tool calls and handles confirm, sele
 
 Use `/thinking inherit` for the runtime’s default reasoning effort, or choose a level offered by the model. When available, `/thinking auto` lets the runtime choose per prompt. Existing saved project notes remain on disk.
 
-Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` or `/subagents` to open the corresponding panel. `/export` offers JSON or offline HTML. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
+Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` to open the context panel. `/export` offers JSON or offline HTML. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
 
 Use `/compact` between turns in an active native conversation to summarize older model context without removing the visible transcript. Add instructions such as `/compact keep file paths and test failures`. This can incur model usage and is unavailable for ACP agents.
 
@@ -372,6 +372,10 @@ Use `/share` to review and upload an encrypted snapshot, or `/collab` to manage 
 Use `/pin` or `/unpin` for sidebar pins, `/rename` to edit a thread title, `/retry` to reopen interrupted work, and `/move` to choose a working folder. In native chat `/fork` and `/btw` open related threads with recent context, not a copy of the entire runtime session tree.
 
 Use `/tools`, `/session`, `/jobs`, `/usage`, `/todo`, `/plugins`, and `/mcp help` for native session controls. `/reload` (or `/refresh`) replaces `/reload-plugins` and applies context changes immediately. Add `tree` to include live subagents or `keep` to defer changes until the prompt cache refreshes. Start a new chat to reload extension hooks and tools.
+
+The checklist above the input shows completed steps and highlights the current task. In the chat transcript, **Subagents** shows up to three active workers at the point where they were launched. Click **expand** or the group heading to see the rest, including finished workers. `Alt+A` toggles the latest expandable group.
+
+Select a worker to open its own tab in the right panel. Drag the divider to resize the two chats. Each worker has a separate draft; switching tabs leaves the parent input untouched. With agent history enabled, open tabs and drafts return on restart. Opening a worker tab reconnects to the saved native session automatically without sending the draft. If the connection fails, select **Retry** in the composer. Closing a tab does not stop the worker.
 
 Expand an **Eval** result to inspect cell progress, nested operations, tables and JSON. Advisor notes and triggered stream rules appear in the transcript. An advisor blocker is feedback for the agent, not a request for your permission.
 
@@ -405,7 +409,7 @@ In native Agent chat, choose **Plan Mode** from the `/` menu before describing t
 
 Native Agent chat remembers your last selected model and approval mode across tabs and restarts, even when session restore is off. They stay selected until you change them. Disconnecting a provider keeps the model selected; reconnect the provider or pick another model to use it again.
 
-Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. Open `/subagents` to inspect activity and transcripts, steer a running worker or send a message to revive a parked one. Advisor transcripts are read-only.
+Native subagents use the parent chat’s approval mode. You can answer a subagent’s request while viewing its transcript. Allowing an exact action for one subagent does not approve it for its siblings. From the transcript you can steer a running worker or send a message to revive a parked one. Advisor transcripts are read-only.
 
 With agent history enabled, reopening a chat restores the current and previous 8 MiB history segments together. Search covers both segments. Shob saves subagent launches, outcomes, and reports without recording every live progress update.
 

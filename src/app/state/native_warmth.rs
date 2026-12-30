@@ -79,7 +79,6 @@ impl AppState {
             || chat.bridge.is_some()
             || chat.auth_refresh_pending
             || chat.auth.is_some()
-            || chat.has_inline_worker()
         {
             return None;
         }

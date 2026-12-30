@@ -950,8 +950,8 @@ impl AppState {
         tabs.retain(|tab| match *tab {
             ToolPanelTab::Context => pane.context_tab_open,
             ToolPanelTab::Plan => pane.chat.plan_tab.is_some(),
+            ToolPanelTab::Worker(key) => pane.chat.worker_tabs.iter().any(|tab| tab.key == key),
             ToolPanelTab::Unknown => false,
-            ToolPanelTab::Subagents => pane.subagents_tab_open,
             ToolPanelTab::Pane(id) => self.pane_ref(id).is_some_and(|pane| {
                 pane.tool_panel && pane.preview_owner == Some(owner)
             }),
@@ -961,7 +961,7 @@ impl AppState {
             .then_some(ToolPanelTab::Context)
             .into_iter()
             .chain(pane.chat.plan_tab.is_some().then_some(ToolPanelTab::Plan))
-            .chain(pane.subagents_tab_open.then_some(ToolPanelTab::Subagents))
+            .chain(pane.chat.worker_tabs.iter().map(|tab| ToolPanelTab::Worker(tab.key)))
             .chain(self.tool_panel_panes(owner).map(|pane| ToolPanelTab::Pane(pane.id)))
         {
             if !tabs.contains(&tab) {
@@ -1001,8 +1001,8 @@ impl AppState {
         !owner.tool_panel_hidden
             && (owner.tool_panel_chooser.is_some()
                 || owner.context_tab_open
-                || owner.subagents_tab_open
                 || owner.chat.plan_tab.is_some()
+                || !owner.chat.worker_tabs.is_empty()
                 || self.selected_tool_panel(owner).is_some())
     }
 
@@ -1191,8 +1191,8 @@ impl AppState {
     fn active_tool_panel(&self, owner: &TerminalPane) -> Option<&TerminalPane> {
         if owner.tool_panel_hidden
             || owner.context_tab_selected
-            || owner.subagents_tab_selected
             || owner.chat.plan_tab_selected
+            || owner.chat.selected_worker_key().is_some()
             || owner.tool_panel_chooser.is_some()
             || !owner.chat.active
             || owner.diff_preview.is_some()
@@ -1229,9 +1229,9 @@ impl AppState {
             .and_then(|pane| pane.tool_panel_chat_ratio);
         if let Some(pane) = self.pane_mut(owner) {
             pane.tool_panel_tab = Some(id);
+            pane.chat.worker_selected = false;
             Self::set_plan_tab_selected(pane, false, cx);
             pane.context_tab_selected = false;
-            pane.subagents_tab_selected = false;
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
             pane.tool_panel_chat_ratio = pane.tool_panel_chat_ratio.or(legacy_ratio);
@@ -1291,33 +1291,39 @@ impl AppState {
         }
     }
 
-    fn open_tool_panel(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab_selected) {
+    fn select_remaining_tool_panel(
+        &mut self,
+        owner: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane) = self.pane_ref(owner) else {
+            return false;
+        };
+        if let Some(key) = pane.chat.selected_worker_key() {
+            self.select_worker_tab(owner, key, cx);
+        } else if pane.chat.plan_tab_selected {
             self.select_plan_tab(owner, window, cx);
-            return;
-        }
-        if self.pane_ref(owner).is_some_and(|pane| {
-            pane.subagents_tab_open
-                && (pane.subagents_tab_selected
-                    || (!pane.context_tab_open
-                        && self.selected_tool_panel(pane).is_none()))
-        }) {
-            self.show_subagents_tab(owner, window, cx);
-            return;
-        }
-        if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
-            && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
+        } else if pane.context_tab_selected {
             self.show_context_tab(owner, window, cx);
-            return;
-        }
-        let existing = self
-            .pane_ref(owner)
-            .filter(|pane| pane.tool_panel_chooser.is_none())
-            .and_then(|pane| self.selected_tool_panel(pane))
-            .map(|pane| pane.id);
-        if let Some(id) = existing {
+        } else if let Some(id) = self.selected_tool_panel(pane).map(|panel| panel.id) {
             self.select_tool_panel_tab(owner, id, window, cx);
+        } else if pane.context_tab_open {
+            self.show_context_tab(owner, window, cx);
+        } else if pane.chat.plan_tab.is_some() {
+            self.select_plan_tab(owner, window, cx);
+        } else if let Some(tab) = pane.chat.worker_tabs.first() {
+            self.select_worker_tab(owner, tab.key, cx);
         } else {
+            return false;
+        }
+        true
+    }
+
+    fn open_tool_panel(&mut self, owner: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_ref(owner).is_some_and(|pane| pane.tool_panel_chooser.is_some())
+            || !self.select_remaining_tool_panel(owner, window, cx)
+        {
             self.show_tool_panel_chooser(owner, window, cx);
         }
     }
@@ -1347,31 +1353,7 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab_selected) {
-            self.select_plan_tab(owner, window, cx);
-            return;
-        }
-        if self.pane_ref(owner).is_some_and(|pane| {
-            pane.subagents_tab_open
-                && (pane.subagents_tab_selected
-                    || (!pane.context_tab_open
-                        && self.selected_tool_panel(pane).is_none()))
-        }) {
-            self.show_subagents_tab(owner, window, cx);
-            return;
-        }
-        if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open
-            && (pane.context_tab_selected || self.selected_tool_panel(pane).is_none())) {
-            self.show_context_tab(owner, window, cx);
-            return;
-        }
-        if let Some(id) = self
-            .pane_ref(owner)
-            .and_then(|pane| self.selected_tool_panel(pane))
-            .map(|pane| pane.id)
-        {
-            self.select_tool_panel_tab(owner, id, window, cx);
-        } else {
+        if !self.select_remaining_tool_panel(owner, window, cx) {
             self.hide_tool_panel(owner, window, cx);
         }
     }

@@ -148,7 +148,7 @@ pub struct SavedBrowser {
 pub enum ToolPanelTab {
     Context,
     Plan,
-    Subagents,
+    Worker(usize),
     Pane(usize),
     #[serde(other)]
     Unknown,
@@ -156,13 +156,24 @@ pub enum ToolPanelTab {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct SavedSubagentsTab {
-    pub open: bool,
-    pub selected: bool,
+pub struct SavedWorkerView {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tabs: Vec<SavedWorkerTab>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_tab: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worker_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWorkerTab {
+    pub key: usize,
+    pub index: usize,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -191,7 +202,7 @@ pub struct SavedPane {
     pub context_tab_open: bool,
     pub context_tab_selected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub subagents: Option<SavedSubagentsTab>,
+    pub subagents: Option<SavedWorkerView>,
     pub tool_panel_chooser_open: bool,
     pub tool_panel_file: Option<PathBuf>,
     pub tool_panel_chat_ratio: Option<f32>,
@@ -409,7 +420,7 @@ impl SavedWorkspace {
                     let mut seen_tabs = HashSet::new();
                     pane.tool_panel_order.retain_mut(|tab| {
                         match tab {
-                            ToolPanelTab::Context | ToolPanelTab::Subagents => {}
+                            ToolPanelTab::Context | ToolPanelTab::Worker(_) => {}
                             ToolPanelTab::Plan | ToolPanelTab::Unknown => return false,
                             ToolPanelTab::Pane(id) => {
                                 let Some(remapped) = remap(*id) else {

@@ -2520,34 +2520,9 @@ fn focused_environment_panel_opens_on_narrow_windows() {
     assert!(cx.debug_bounds("agent-info-toggle").is_none());
     cx.simulate_click(toggle.center(), Modifiers::none());
     cx.draw_frame().unwrap();
-    let changes = cx.debug_bounds("agent-changes").unwrap();
-    let agents = cx.debug_bounds("active-agents").unwrap();
-    assert!(agents.top() > changes.bottom());
-    let worker = cx.debug_bounds("active-agent-Scanning").unwrap();
-    let avatar = cx.debug_bounds("active-agent-avatar").unwrap();
-    let loader = cx.debug_bounds("active-agent-loader").unwrap();
-    assert!(avatar.right() < worker.center().x && loader.left() > worker.center().x);
-    let loader_colors = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| {
-            let scale = window.scale_factor();
-            let bounds = loader.scale(scale);
-            window.painted_quads().into_iter()
-                .filter(|quad| quad.bounds.size.width == px(4.0).scale(scale)
-                    && bounds.contains(&quad.bounds.center())
-                    && quad.content_mask.bounds.contains(&quad.bounds.center()))
-                .map(|quad| quad.background)
-                .collect::<Vec<_>>()
-        })
-    };
-    let before = loader_colors(&mut cx);
-    assert_eq!(before.len(), 9);
-    cx.background_executor
-        .advance_clock(std::time::Duration::from_millis(2765));
-    cx.run_until_parked();
-    cx.draw_frame().unwrap();
-    let after = loader_colors(&mut cx);
-    assert_eq!(after.len(), 9);
-    assert_ne!(before, after, "loader must keep animating after the old one-shot ends");
+    assert!(cx.debug_bounds("agent-changes").is_some());
+    assert!(cx.debug_bounds("active-agents").is_none());
+    assert!(cx.debug_bounds("active-agent-Scanning").is_none());
     assert!(cx.debug_bounds("active-agent-Reviewed").is_none());
     assert!(cx.debug_bounds("Open in Zed").is_some());
     let primary = cx.debug_bounds("open-default-editor").unwrap();
@@ -2560,13 +2535,6 @@ fn focused_environment_panel_opens_on_narrow_windows() {
     cx.simulate_click(toggle.center(), Modifiers::none());
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-changes").is_none());
-    assert!(cx.debug_bounds("active-agents").is_none());
-    cx.simulate_click(toggle.center(), Modifiers::none());
-    cx.draw_frame().unwrap();
-    let active_agent = cx.debug_bounds("active-agent-Scanning").unwrap();
-    cx.simulate_click(active_agent.center(), Modifiers::none());
-    cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("subagent-back").is_some());
 }
 
 #[test]

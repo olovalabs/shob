@@ -238,7 +238,6 @@ impl AppState {
     fn render_focused_agent_info(
         &self,
         pane: &TerminalPane,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let tokens = self.tokens(cx);
@@ -594,7 +593,6 @@ impl AppState {
                         panel.child(self.render_project_pull_request(pane, git, tokens, cx))
                     }),
             )
-            .children(self.render_active_agents(pane, tokens, window, cx))
     }
 
     fn render_project_pull_request(
@@ -685,97 +683,6 @@ impl AppState {
         panel
     }
 
-    fn render_active_agents(
-        &self,
-        pane: &TerminalPane,
-        tokens: ThemeTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        let pane_id = pane.id;
-        let rows = Self::build_chat_rows(&pane.chat, pane.chat.visible_running());
-        let rows = rows.borrow();
-        let active = rows.workers.iter().filter(|row| row.is_active());
-        let count = active.clone().count();
-        if count == 0 {
-            return None;
-        }
-        Some(
-            div()
-                .id(("active-agents", pane_id))
-                .debug_selector(|| "active-agents".into())
-                .flex_shrink_0()
-                .rounded(px(14.0))
-                .border_1()
-                .border_color(tokens.card_border)
-                .bg(tokens.card_hover)
-                .p(px(8.0))
-                .child(
-                    div()
-                        .px(px(6.0))
-                        .py(px(5.0))
-                        .text_size(px(12.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(tokens.text_secondary)
-                        .child(if count == 1 {
-                            "1 Active Agent".to_owned()
-                        } else {
-                            format!("{count} Active Agents")
-                        }),
-                )
-                .children(active.map(|row| {
-                    let index = row.index;
-                    let worker = row.id.clone();
-                    let loader = animated_agent_loader(
-                        format!("drawer-loader-{pane_id}-{index}-{worker}"),
-                        tokens.text_secondary,
-                        window,
-                        cx,
-                    );
-                    div()
-                        .id(SharedString::from(format!("active-agent-{pane_id}-{index}-{worker}")))
-                        .debug_selector({
-                            let worker = worker.clone();
-                            move || format!("active-agent-{worker}")
-                        })
-                        .h(px(30.0))
-                        .px(px(6.0))
-                        .rounded(px(6.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .text_size(px(12.0))
-                        .cursor_pointer()
-                        .hover(|row| row.bg(tokens.pane_header_btn_hover))
-                        .child(
-                            div()
-                                .debug_selector(|| "active-agent-avatar".into())
-                                .flex_shrink_0()
-                                .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(tokens.text_primary)
-                                .child(row.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "active-agent-loader".into())
-                                .size(px(16.0))
-                                .flex_shrink_0()
-                                .child(loader),
-                        )
-                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.open_worker_view(pane_id, index, &worker, window, cx);
-                        }))
-                })),
-        )
-    }
-
     fn tool_panel_icon(path: Option<&'static str>, size: Pixels, color: Hsla) -> AnyElement {
         if let Some(path) = path {
             svg()
@@ -804,53 +711,44 @@ impl AppState {
     ) -> impl IntoElement {
         let tokens = self.tokens(cx);
         let owner = pane.id;
-        let rows = Self::build_chat_rows(&pane.chat, pane.chat.visible_running());
-        let has_workers = !rows.borrow().workers.is_empty();
         let choices = [
-            Some((
+            (
                 "tool-panel-choose-terminal",
                 "Terminal",
                 Some("icons/terminal.svg"),
                 "T",
                 Self::new_tool_panel_terminal
                     as fn(&mut Self, usize, &mut Window, &mut Context<Self>),
-            )),
-            Some((
+            ),
+            (
                 "tool-panel-choose-files",
                 "Files",
                 Some("ui_icons/file.svg"),
                 "F",
                 Self::open_files_surface,
-            )),
-            Some((
+            ),
+            (
                 "tool-panel-choose-diff",
                 "Diff",
                 Some("icons/git-branch.svg"),
                 "D",
                 Self::open_project_diff,
-            )),
-            Some((
+            ),
+            (
                 "tool-panel-choose-context",
                 "Context",
                 Some(session_context::CONTEXT_ICON),
                 "C",
                 Self::show_context_tab,
-            )),
-            has_workers.then_some((
-                "tool-panel-choose-subagents",
-                "Subagents",
-                Some("icons/bot.svg"),
-                "S",
-                Self::show_subagents_tab,
-            )),
+            ),
             #[cfg(embedded_browser)]
-            Some((
+            (
                 "tool-panel-choose-browser",
                 "Browser",
                 None,
                 "B",
                 Self::open_tool_panel_browser,
-            )),
+            ),
         ];
         let click_focus = focus.clone();
         div()
@@ -874,7 +772,6 @@ impl AppState {
                     this.dismiss_tool_panel_chooser(owner, window, cx);
                 } else if let Some((_, _, _, _, open)) = choices
                     .iter()
-                    .flatten()
                     .find(|(_, _, _, shortcut, _)| key.eq_ignore_ascii_case(shortcut))
                 {
                     cx.stop_propagation();
@@ -889,7 +786,7 @@ impl AppState {
                     .text_size(px(14.0))
                     .text_color(tokens.text_primary)
                     .child(div().pb(px(12.0)).text_center().child("Open a surface"))
-                    .children(choices.into_iter().flatten().map(|(selector, label, icon, key, open)| {
+                    .children(choices.into_iter().map(|(selector, label, icon, key, open)| {
                         div()
                             .id(selector)
                             .debug_selector(move || selector.into())
@@ -965,7 +862,6 @@ impl AppState {
         owner: &TerminalPane,
         active: Option<usize>,
         context_selected: bool,
-        subagents_selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         use workspace_state::ToolPanelTab;
@@ -973,6 +869,7 @@ impl AppState {
         let tokens = self.tokens(cx);
         let owner_id = owner.id;
         let plan_selected = owner.chat.plan_tab_selected && owner.tool_panel_chooser.is_none();
+        let worker_selected = owner.chat.selected_worker_key().filter(|_| owner.tool_panel_chooser.is_none());
         let ordered_tabs = self.ordered_tool_panel_tabs(owner_id);
         let has_tabs = !ordered_tabs.is_empty();
         let tabs = div()
@@ -989,8 +886,8 @@ impl AppState {
                 let selected = match tab {
                     ToolPanelTab::Context => context_selected,
                     ToolPanelTab::Plan => plan_selected,
+                    ToolPanelTab::Worker(key) => worker_selected == Some(key),
                     ToolPanelTab::Unknown => return None,
-                    ToolPanelTab::Subagents => subagents_selected,
                     ToolPanelTab::Pane(id) => Some(id) == active,
                 };
                 let foreground = if selected {
@@ -1039,38 +936,47 @@ impl AppState {
                         self.render_plan_tab(owner, selected, tokens, cx)
                             .into_any_element(),
                     ),
-                    ToolPanelTab::Unknown => return None,
-                    ToolPanelTab::Subagents => {
-                        let title = SharedString::from("Subagents");
+                    ToolPanelTab::Worker(key) => {
+                        let worker = owner.chat.worker_tabs.iter().find(|worker| worker.key == key)?;
                         let close = sidebar_icon_button(
-                            ("close-subagents-tab", owner_id),
+                            ("close-subagent-tab", key),
                             "icons/x.svg",
                             11.0,
                             &tokens,
                             cx.listener(move |this, _, window, cx| {
-                                this.close_subagents_tab(owner_id, window, cx);
+                                this.close_worker_tab(owner_id, key, window, cx);
                             }),
                         )
-                        .debug_selector(|| "close-subagents-tab".into());
+                        .debug_selector({
+                            let id = worker.id.clone();
+                            move || format!("close-subagent-tab-{id}")
+                        });
                         let element = Self::render_regular_tool_panel_tab(
                             div()
-                                .id(("tool-panel-subagents-tab", owner_id))
-                                .debug_selector(|| "tool-panel-subagents-tab".into()),
-                            Self::tool_panel_icon(Some("icons/bot.svg"), px(13.0), foreground),
-                            title.clone(),
+                                .id(("subagent-tab", key))
+                                .debug_selector({
+                                    let id = worker.id.clone();
+                                    move || format!("subagent-tab-{id}")
+                                }),
+                            Self::worker_avatar(worker.avatar, 16.0, tokens.is_dark),
+                            worker.title.clone(),
                             close,
                             selected,
                             tokens,
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
-                                this.show_subagents_tab(owner_id, window, cx);
+                            cx.listener(move |this, _, _, cx| {
+                                this.select_worker_tab(owner_id, key, cx);
                             }),
+                        );
+                        (
+                            ("drag-subagent-tab", key),
+                            worker.title.clone(),
+                            element.into_any_element(),
                         )
-                        .into_any_element();
-                        (("drag-subagents-tab", owner_id), title, element)
                     }
+                    ToolPanelTab::Unknown => return None,
                     ToolPanelTab::Pane(id) => {
                         let pane = self.pane_ref(id)?;
                         let browser = pane.is_browser();
@@ -1150,7 +1056,7 @@ impl AppState {
                 )
             }));
 
-        div()
+        let bar = div()
             .h(px(36.0))
             .flex_shrink_0()
             .flex()
@@ -1161,8 +1067,11 @@ impl AppState {
                 bar.border_b_1().border_color(tokens.border_subtle)
             })
             .bg(tokens.pane_bg)
-            .child(tabs)
-            .when(has_tabs, |row| {
+            .child(tabs);
+        if !self.pane_uses_agent_layout(owner_id) {
+            return bar;
+        }
+        bar.when(has_tabs, |row| {
                 row.child(
                     sidebar_icon_button(
                         ("add-tool-panel-surface", owner_id),

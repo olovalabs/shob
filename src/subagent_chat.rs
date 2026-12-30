@@ -361,34 +361,6 @@ impl Hub {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum HubFilter {
-    #[default]
-    All,
-    Running,
-    Parked,
-    Advisors,
-    Failed,
-}
-
-impl HubFilter {
-    pub fn includes(self, worker: &Worker, agent: Option<&HubWorker>) -> bool {
-        let current = agent.map_or(worker, |a| &a.worker);
-        match self {
-            Self::All => true,
-            Self::Running => current.is_active(),
-            Self::Parked => current.status == "parked",
-            Self::Advisors => agent.is_some_and(|a| a.advisor),
-            Self::Failed => {
-                matches!(
-                    worker.status_label(),
-                    "Failed" | "Cancelled" | "Interrupted"
-                ) || current.status == "aborted"
-            }
-        }
-    }
-}
-
 fn collect_workers(
     entries: &[Value],
     session: Option<&Path>,
@@ -971,35 +943,6 @@ pub fn rows<M: std::ops::Deref<Target = ChatMessage>>(messages: &[M]) -> Vec<Row
     rows
 }
 
-pub(crate) fn tree(rows: &[Row<'_>]) -> Vec<(usize, usize)> {
-    let anchors: std::collections::HashMap<_, _> = rows
-        .iter()
-        .enumerate()
-        .map(|(slot, row)| ((row.index, row.worker.id.as_str()), slot))
-        .collect();
-    let mut children = vec![Vec::new(); rows.len()];
-    let mut pending = Vec::new();
-    for (slot, row) in rows.iter().enumerate() {
-        let parent = row
-            .worker
-            .id
-            .rsplit_once('.')
-            .and_then(|(parent, _)| anchors.get(&(row.index, parent)));
-        if let Some(&parent) = parent {
-            children[parent].push(slot);
-        } else {
-            pending.push((slot, 0));
-        }
-    }
-    pending.reverse();
-    let mut ordered = Vec::with_capacity(rows.len());
-    while let Some((slot, depth)) = pending.pop() {
-        ordered.push((slot, depth));
-        pending.extend(children[slot].iter().rev().map(|&child| (child, depth + 1)));
-    }
-    ordered
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1038,9 +981,9 @@ mod tests {
             Some("2 unread · 120 tokens · $0.003")
         );
         assert!(hub.spend.as_deref().unwrap().contains("$0.003"));
-        assert!(HubFilter::Parked.includes(&scout.worker, Some(scout)));
+        assert_eq!(scout.worker.status, "parked");
         let audit = &hub.agents["Audit"];
-        assert!(HubFilter::Advisors.includes(&audit.worker, Some(audit)));
+        assert!(audit.advisor);
         assert!(!audit.can_message);
     }
 

@@ -1133,7 +1133,7 @@ fn completed_reasoning_collapses_when_the_answer_starts() {
 }
 
 #[test]
-fn acp_subagent_rows_open_only_the_selected_child_beside_the_parent() {
+fn acp_subagent_rows_switch_the_selected_child_beside_the_parent() {
     use agent_bridge::AgentEvent;
     use crate::acp_session::ToolKind;
 
@@ -1185,23 +1185,13 @@ fn acp_subagent_rows_open_only_the_selected_child_beside_the_parent() {
     cx.run_until_parked();
     cx.draw_frame().expect("position rows after measuring the edit card");
     capture_chat_test(&mut cx, "acp-subagent-launches.png");
-    let selectors = ["subagent-row-launch-0", "subagent-row-launch-1", "subagent-row-launch-2", "subagent-row-launch-3"];
-    for selector in selectors {
-        assert!(cx.debug_bounds(selector).is_some());
-    }
+    let selectors = ["live-worker-launch-0", "live-worker-launch-1", "live-worker-launch-2"];
     for n in [2, 1, 0] {
         let row = cx.debug_bounds(selectors[n]).unwrap();
-        let target = if n == 0 { row.origin + point(px(12.), px(14.)) } else { row.center() };
-        cx.simulate_click(target, Modifiers::default());
+        cx.simulate_click(row.center(), Modifiers::default());
         cx.draw_frame().expect("open the selected transcript");
-        cx.run_until_parked();
-        cx.draw_frame().expect("lay out the parent beside the right panel");
-        let panel = cx.debug_bounds("subagent-transcript").unwrap_or_else(|| {
-            panic!("Click on worker {n} at {row:?}, selected {:?}, panel {:?}",
-                state.read_with(&cx, |s, _| s.pane_ref(pane_id).unwrap().chat.worker_view.as_ref().map(|v| v.id.clone())),
-                cx.debug_bounds("tool-panel-subagents"))
-        });
-        assert!(panel.left() >= cx.debug_bounds("subagent-row-launch-0").unwrap().right());
+        let transcript = cx.debug_bounds("subagent-transcript").unwrap();
+        assert!(cx.debug_bounds("live-workers").unwrap().right() <= transcript.left());
         state.read_with(&cx, |s, _| {
             let chat = &s.pane_ref(pane_id).unwrap().chat;
             let view = chat.worker_view.as_ref().unwrap();
@@ -1209,15 +1199,19 @@ fn acp_subagent_rows_open_only_the_selected_child_beside_the_parent() {
             assert_eq!(view.messages[0].tool.as_ref().unwrap().output.as_ref(), format!("{} output", roles[n]));
         });
     }
-    capture_chat_test(&mut cx, "acp-subagent-panel.png");
+    for close in ["close-subagent-tab-launch-0", "close-subagent-tab-launch-1", "close-subagent-tab-launch-2"] {
+        let target = cx.debug_bounds(close).unwrap();
+        cx.simulate_click(target.center(), Modifiers::default());
+        cx.draw_frame().unwrap();
+    }
+    assert!(cx.debug_bounds("subagent-panel").is_none());
     let restored = conversations::restore(&path);
     let rows = subagent_chat::rows(&restored.messages);
     assert_eq!(rows.len(), 4);
     for (row, role) in rows.iter().zip(roles) {
         assert!(row.worker.title.starts_with(role));
     }
-    cx.update_window_entity(&state, |s, window, cx| {
-        s.close_subagents_tab(pane_id, window, cx);
+    cx.update_window_entity(&state, |s, _, cx| {
         s.projects[0].sessions[0].kind = SessionKind::Terminal;
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         *chat.visible_messages_mut() = restored.messages;
@@ -1227,11 +1221,13 @@ fn acp_subagent_rows_open_only_the_selected_child_beside_the_parent() {
     cx.draw_frame().expect("measure the restored terminal chat");
     cx.run_until_parked();
     cx.draw_frame().expect("position the restored worker rows");
-    let reviewer = cx.debug_bounds("subagent-row-launch-3").unwrap();
-    cx.simulate_click(reviewer.origin + point(px(12.), px(14.)), Modifiers::default());
+    let toggle = cx.debug_bounds("toggle-live-workers").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("subagent-transcript").unwrap().left()
-        >= cx.debug_bounds("subagent-row-launch-3").unwrap().right());
+    let reviewer = cx.debug_bounds("live-worker-launch-3").unwrap();
+    cx.simulate_click(reviewer.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("subagent-transcript").is_some());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         for event in [
@@ -1309,32 +1305,10 @@ First report
     });
     cx.draw_frame().expect("draw parent chat");
     assert!(cx.debug_bounds("tool-row-0").is_none());
-    let header = cx.debug_bounds("subagent-list-0").unwrap();
+    assert!(cx.debug_bounds("live-worker-FirstWorker").is_none());
+    assert!(cx.debug_bounds("live-worker-SecondWorker").is_some());
     assert!(cx.debug_bounds("subagent-row-FirstWorker").is_none());
-    cx.simulate_click(header.center(), Modifiers::default());
-    cx.draw_frame().expect("expand worker history");
-    let row = cx
-        .debug_bounds("subagent-row-FirstWorker")
-        .expect("first worker");
-    let second_row = cx
-        .debug_bounds("subagent-row-SecondWorker")
-        .expect("second worker");
-    assert!(second_row.top() > row.top());
-    assert_eq!(row.size.height, px(28.));
-    let workers = |cx: &gpui::VisualTestContext| {
-        state.read_with(cx, |state, _| {
-            let chat = &state.pane_ref(pane_id).unwrap().chat;
-            let cache = chat.row_cache.borrow();
-            cache.rows.iter().filter_map(|row| match row {
-                ChatRow::Subagents { rows, .. } => Some(rows.as_slice()),
-                _ => None,
-            }).flatten().map(|row| (row.id.clone(), row.index, row.inline_label.clone())).collect::<Vec<_>>()
-        })
-    };
-    let before = workers(&cx);
-    assert_eq!(before.len(), 2);
-    assert_eq!(before[0].2, "First Worker finished");
-    assert_eq!(before[1].2, "Second Worker is working");
+    assert!(cx.debug_bounds("subagent-list-0").is_none());
     if let Some(path) = screenshot {
         cx.update(move |window, _| {
             window.render_to_image().unwrap().save(PathBuf::from(path)).unwrap();
@@ -1358,29 +1332,213 @@ First report
         chat.observe_status(&event);
         push_chat_event(&mut chat.messages, event);
         chat.notify_content(cx);
+        cx.notify();
     });
     cx.draw_frame().expect("draw updated workers");
-    let after = workers(&cx);
-    assert_eq!(after.len(), 2);
-    assert_eq!(after[0], before[0]);
-    assert_eq!((&after[1].0, after[1].1), (&before[1].0, before[1].1));
-    assert_eq!(after[1].2, "Second Worker finished");
-    assert_eq!(cx.debug_bounds("subagent-row-FirstWorker"), Some(row));
-    assert_eq!(cx.debug_bounds("subagent-row-SecondWorker"), Some(second_row));
+    assert!(cx.debug_bounds("live-worker-SecondWorker").is_none());
+    let header = cx.debug_bounds("toggle-live-workers").unwrap();
+    cx.simulate_click(header.center(), Modifiers::default());
+    cx.draw_frame().expect("expand completed worker history");
+    let row = cx.debug_bounds("live-worker-FirstWorker").unwrap();
+    assert!(cx.debug_bounds("live-worker-SecondWorker").unwrap().top() < row.top());
     capture_chat_test(&mut cx, "subagent-group-finished.png");
 
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.draw_frame().expect("draw worker chat");
     assert!(cx.debug_bounds("subagent-transcript").is_some());
-    assert!(cx.debug_bounds("subagent-row-SecondWorker").is_none());
-    let back = cx.debug_bounds("subagent-back").expect("back button");
-    cx.simulate_click(
-        back.origin + point(px(20.0), px(10.0)),
-        Modifiers::default(),
-    );
+    assert!(cx.debug_bounds("live-worker-FirstWorker").is_some());
+    let close = cx.debug_bounds("close-subagent-tab-FirstWorker").unwrap();
+    cx.simulate_click(close.center(), Modifiers::default());
     cx.draw_frame().expect("draw parent chat again");
     assert!(cx.debug_bounds("subagent-transcript").is_none());
-    assert!(cx.debug_bounds("subagent-row-FirstWorker").is_some());
+    assert!(cx.debug_bounds("toggle-live-workers").is_some());
+}
+
+#[test]
+fn subagent_workflow_expands_in_chat_and_opens_the_selected_worker_on_the_right() {
+    use agent_bridge::AgentEvent;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1160.), px(840.)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        let pane = &mut s.projects[0].sessions[0].panes[0];
+        let id = pane.id;
+        pane.chat.active = true;
+        pane.chat.running = true;
+        push_chat_event(&mut pane.chat.messages, AgentEvent::ToolStart {
+            id: Some("launch".into()), name: "task".into(),
+            input: r#"{"context":"Implement and verify the native Rust SDK. Keep the public API stable."}"#.into(),
+        });
+        push_chat_event(&mut pane.chat.messages, AgentEvent::Subagents {
+            tool_id: "launch".into(),
+            workers: [("Wire", "Implement protocol framing"), ("Transport", "Read transport configuration"),
+                ("Discovery", "Check routing rules"), ("Wallet", "Verify payment handling")]
+                .into_iter().map(|(name, activity)| subagent_chat::Worker {
+                    id: name.into(), title: name.into(), status: "running".into(), detached: false,
+                    activity: Some(activity.into()), transcript: None, result: None,
+                }).collect(),
+        });
+        AppState::apply_task_list(pane, serde_json::from_value(serde_json::json!({
+            "phases":[{"name":"Build","start":0},{"name":"Verify","start":2}],
+            "tasks":[{"text":"Create workspace","status":"completed"},
+                     {"text":"Implement SDK modules","status":"in_progress"},
+                     {"text":"Verify interoperability","status":"pending"}]
+        })).unwrap(), cx);
+        s.focus_pane_input(id, window, cx);
+    });
+    cx.draw_frame().unwrap();
+    let panel = cx.debug_bounds("live-workers").unwrap();
+    let chat = cx.debug_bounds("agent-chat").unwrap();
+    assert!(panel.top() >= chat.top() && panel.bottom() <= chat.bottom());
+    assert!(chat.bottom() <= cx.debug_bounds("agent-task-list").unwrap().top());
+    assert!(cx.debug_bounds("live-worker-Discovery").is_some());
+    assert!(cx.debug_bounds("live-worker-Wallet").is_none());
+    capture_chat_test(&mut cx, "subagent-workflow.png");
+    cx.simulate_keystrokes("alt-a");
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("live-worker-Wallet").is_some());
+    let toggle = cx.debug_bounds("toggle-live-workers").unwrap().center();
+    cx.simulate_click(toggle, Modifiers::default());
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("live-worker-Wallet").is_none());
+    let worker = cx.debug_bounds("live-worker-Transport").unwrap();
+    cx.simulate_click(worker.center(), Modifiers::default());
+    cx.draw_frame().unwrap();
+    let transcript = cx.debug_bounds("subagent-transcript").unwrap();
+    assert!(cx.debug_bounds("live-worker-Transport").unwrap().right() <= transcript.left());
+    let parent = cx.debug_bounds("agent-composer-input").unwrap();
+    let child = cx.debug_bounds("subagent-composer-input").unwrap();
+    assert!(parent.right() <= child.left());
+    assert!(child.top() >= transcript.bottom());
+    assert!(cx.debug_bounds("agent-task-list").is_some());
+    capture_chat_test(&mut cx, "subagent-right.png");
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.projects[0].sessions[0].panes[0].chat.worker_view.as_ref().unwrap().id, "Transport");
+    });
+}
+
+#[test]
+fn subagent_tabs_keep_their_own_drafts_across_switch_close_and_restore() {
+    use agent_bridge::AgentEvent;
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.simulate_resize(gpui::size(px(1560.), px(900.)));
+    cx.update_window_entity(&state, |s, window, cx| {
+        s.settings.restore.agent_history = true;
+        let session = &mut s.projects[0].sessions[0];
+        session.kind = SessionKind::Agent;
+        let pane = &mut session.panes[0];
+        pane.one_mode = true;
+        pane.chat.active = true;
+        set_input_text(pane.input_state.as_ref().unwrap(), "Parent notes".into(), window, cx);
+        push_chat_event(&mut pane.chat.messages, AgentEvent::Subagents {
+            tool_id: "launch".into(),
+            workers: ["Wire", "Transport"].into_iter().map(|name| subagent_chat::Worker {
+                id: name.into(), title: name.into(), status: "running".into(), detached: false,
+                activity: Some(format!("Inspect {name}")), transcript: None, result: None,
+            }).collect(),
+        });
+        cx.notify();
+    });
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let target = cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing {selector}"));
+        cx.simulate_click(target.center(), Modifiers::none());
+        cx.run_until_parked();
+        cx.draw_frame().unwrap();
+    };
+    cx.draw_frame().unwrap();
+    click(&mut cx, "live-worker-Wire");
+    click(&mut cx, "subagent-composer-input");
+    cx.simulate_input("First line");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("Next line");
+    cx.simulate_keystrokes("enter");
+    cx.draw_frame().unwrap();
+    click(&mut cx, "live-worker-Transport");
+    click(&mut cx, "subagent-composer-input");
+    cx.simulate_input("Other draft");
+    cx.update_window_entity(&state, |s, _, cx| {
+        s.edit_shortcut(Shortcut::Newline, Some("ctrl+enter".into()), cx);
+    });
+    cx.simulate_keystrokes("ctrl-enter");
+    cx.simulate_input("Transport only");
+    cx.draw_frame().unwrap();
+    click(&mut cx, "subagent-tab-Wire");
+    let panel = cx.debug_bounds("subagent-panel").unwrap();
+    assert!(cx.debug_bounds("agent-composer-input").unwrap().right() <= panel.left());
+    assert!(cx.debug_bounds("subagent-composer-input").unwrap().left() >= panel.left());
+    assert!(cx.debug_bounds("tool-panel-tabs").unwrap().bottom() <= panel.top());
+    assert!(cx.debug_bounds("tool-panel-chat-divider").is_some());
+    capture_chat_test(&mut cx, "subagent-tabs.png");
+    let check_drafts = |cx: &gpui::VisualTestContext| state.read_with(cx, |s, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        assert_eq!(pane.chat.worker_tabs.len(), 2);
+        assert_eq!(pane.chat.worker_view.as_ref().unwrap().id, "Wire");
+        assert_eq!(pane.chat.worker_tabs[0].composer.draft(cx), "First line\nNext line");
+        assert_eq!(pane.chat.worker_tabs[1].composer.draft(cx), "Other draft\nTransport only");
+        assert_eq!(pane.input_state.as_ref().unwrap().read(cx).value().as_ref(), "Parent notes");
+    });
+    check_drafts(&cx);
+    click(&mut cx, "hide-tool-panel");
+    assert!(cx.debug_bounds("subagent-panel").is_none());
+    click(&mut cx, "open-tool-panel");
+    check_drafts(&cx);
+    cx.update_window_entity(&state, |s, _, cx| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        let key = transcript_key(&pane.uid, &pane.chat.conversation_key);
+        let restored = conversations::RestoredConversation {
+            messages: pane.chat.messages.clone(), ..Default::default()
+        };
+        s.settings.default_agent_model = None;
+        s.projects[0].sessions[0].panes[0].chat.shob_session_id = Some("worker-tab-resume".into());
+        let workspace = serde_json::from_str(&serde_json::to_string(&s.saved_workspace(cx)).unwrap()).unwrap();
+        s.apply_saved_workspace(RestoreData {
+            workspace, scrollbacks: HashMap::new(), transcripts: HashMap::from([(key, restored)]),
+        }, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    check_drafts(&cx);
+    assert!(cx.debug_bounds("subagent-panel").is_some());
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let resumed = state.read_with(&cx, |s, _| {
+        let pane = &s.projects[0].sessions[0].panes[0];
+        let chat = &pane.chat;
+        assert_eq!(chat.shob_session_id.as_deref(), Some("worker-tab-resume"));
+        assert_eq!(chat.bridge_resume.as_deref(), Some("worker-tab-resume"),
+            "active={}, selected={}, hidden={}, running={}, error={:?}, bridge={}",
+            chat.active, chat.worker_selected, pane.tool_panel_hidden, chat.running,
+            chat.worker_hub_error, chat.bridge.is_some());
+        assert!(!chat.running);
+        chat.bridge.as_ref().unwrap().trace_id()
+    });
+    click(&mut cx, "close-subagent-tab-Wire");
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.projects[0].sessions[0].panes[0].chat.bridge.as_ref().unwrap().trace_id(), resumed);
+    });
+    assert!(cx.debug_bounds("subagent-tab-Wire").is_none());
+    assert!(cx.debug_bounds("subagent-composer-input").is_some());
+    state.read_with(&cx, |s, _| {
+        assert_eq!(s.projects[0].sessions[0].panes[0].chat.worker_view.as_ref().unwrap().id, "Transport");
+    });
+    cx.update_window_entity(&state, |s, _, cx| {
+        let chat = &mut s.projects[0].sessions[0].panes[0].chat;
+        chat.bridge.as_mut().unwrap().queue_replay(vec![AgentEvent::Closed]);
+        s.poll_agent_events(cx);
+    });
+    cx.draw_frame().unwrap();
+    assert!(state.read_with(&cx, |s, _| s.projects[0].sessions[0].panes[0].chat.bridge.is_none()));
+    click(&mut cx, "worker-retry");
+    state.read_with(&cx, |s, cx| {
+        let chat = &s.projects[0].sessions[0].panes[0].chat;
+        assert!(chat.bridge.is_some());
+        assert_eq!(chat.worker_tabs[0].composer.draft(cx), "Other draft\nTransport only");
+    });
+    click(&mut cx, "close-subagent-tab-Transport");
+    assert!(cx.debug_bounds("subagent-panel").is_none());
+    assert!(cx.debug_bounds("agent-composer-input").is_some());
 }
 
 #[test]
@@ -1411,7 +1569,7 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
             child(AgentEvent::Thinking("Checking".into())),
         ]);
         s.poll_agent_events(cx);
-        assert!(s.attach_worker_view(pane_id, 0, "Explorer", false, cx));
+        assert!(s.attach_worker_view(pane_id, 0, "Explorer", cx));
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -1450,7 +1608,7 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
             child(AgentEvent::Text("The workspace".into())),
         ]);
         s.poll_agent_events(cx);
-        assert!(s.attach_worker_view(pane_id, 0, "Explorer", false, cx));
+        assert!(s.attach_worker_view(pane_id, 0, "Explorer", cx));
         cx.notify();
     });
     cx.draw_frame().unwrap();
@@ -1472,12 +1630,12 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
     });
     capture_chat_test(&mut cx, "subagent-reply.png");
     cx.simulate_resize(gpui::size(px(1480.), px(800.)));
-    cx.update_window_entity(&state, |s, window, cx| {
+    cx.update_window_entity(&state, |s, _, cx| {
         s.projects[0].sessions[0].kind = SessionKind::Agent;
-        s.open_worker_view(pane_id, 0, "Explorer", window, cx);
+        cx.notify();
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-panel-subagents").is_some());
+    assert!(cx.debug_bounds("subagent-transcript").is_some());
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         chat.bridge.as_mut().unwrap().queue_replay(vec![
@@ -1487,7 +1645,6 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
         s.poll_agent_events(cx);
     });
     cx.draw_frame().unwrap();
-    capture_chat_test(&mut cx, "subagent-panel.png");
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         let journal = chat.conversation.as_ref().unwrap();
@@ -1504,7 +1661,7 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
         assert_eq!(std::fs::metadata(path).unwrap().len(), before, "live-only status was written to history");
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("subagent-detail-Explorer").is_some());
+    assert!(cx.debug_bounds("subagent-progress").is_some());
     capture_chat_test(&mut cx, "worker-progress.png");
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
@@ -1517,18 +1674,28 @@ fn subagent_stream_paints_before_completion_and_survives_switching() {
             AgentEvent::Subagents {
                 tool_id: "launch".into(),
                 workers: subagent_chat::runtime_workers(&serde_json::json!({"id":"Explorer","status":"completed",
-                    "toolCount":4,"durationMs":12500}), None),
+                    "toolCount":4,"durationMs":12500,"resultText":"The workspace is ready. Verified."}), None),
             },
         ]);
         s.poll_agent_events(cx);
     });
     cx.draw_frame().unwrap();
     capture_chat_test(&mut cx, "worker-complete.png");
+    for showing_result in [true, false] {
+        let toggle = cx.debug_bounds("subagent-result-toggle").expect("worker result toggle");
+        cx.simulate_click(toggle.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+        state.read_with(&cx, |s, _| {
+            let view = s.pane_ref(pane_id).unwrap().chat.worker_view.as_ref().unwrap();
+            assert_eq!(view.show_result, showing_result);
+        });
+    }
     cx.update_window_entity(&state, |s, _, cx| {
         let chat = &mut s.pane_mut(pane_id).unwrap().chat;
         assert!(chat.running);
-        assert!(matches!(&chat.row_cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if rows[0].status == "finished" && rows[0].detail.as_deref() == Some("4 tools · 12s")));
+        let rows = subagent_chat::rows(&chat.messages);
+        assert_eq!(rows[0].worker.status_label(), "Completed");
+        assert_eq!(rows[0].worker.activity.as_deref(), Some("4 tools · 12s"));
         let journal = chat.conversation.as_ref().unwrap();
         journal.flush();
         let restored = conversations::restore(journal.path());
@@ -1595,7 +1762,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     });
     cx.draw_frame().expect("draw parent chat");
     let row = cx
-        .debug_bounds("subagent-row-Explorer")
+        .debug_bounds("live-worker-Explorer")
         .expect("explorer worker");
     cx.simulate_click(row.origin + point(px(20.0), px(10.0)), Modifiers::default());
     cx.update_window_entity(&state, |state, _, cx| {
@@ -1653,8 +1820,8 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         cx.notify();
     });
     cx.draw_frame().expect("draw worker transcript");
-    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
-    assert!(cx.debug_bounds("tool-panel-subagents").is_some());
+    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_none());
+    assert!(cx.debug_bounds("live-worker-Explorer").is_some());
     assert!(cx.debug_bounds("subagent-progress").is_some());
     assert!(cx.debug_bounds("agent-follow-up-panel").is_none());
     state.read_with(&cx, |state, _| {
@@ -1688,18 +1855,7 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
             }
         }
     }
-    let parent_row = cx
-        .debug_bounds("subagent-row-Explorer")
-        .expect("parent subagent row stays visible on the left");
-    let transcript = cx
-        .debug_bounds("subagent-transcript")
-        .expect("subagent transcript");
-    assert!(
-        transcript.origin.x >= parent_row.right(),
-        "subagent transcript ({:?}) should render inside the right panel beside parent chat ({:?})",
-        transcript,
-        parent_row,
-    );
+    let transcript = cx.debug_bounds("subagent-transcript").expect("subagent transcript");
     let row_bounds = cx
         .debug_bounds("subagent-chat-row")
         .expect("subagent chat row");
@@ -1712,17 +1868,12 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
     assert!(
         row_bounds.origin.x >= transcript.origin.x
             && row_bounds.right() <= transcript.right() + px(1.0),
-        "subagent row ({:?}) should stay aligned inside right-panel transcript ({:?})",
+        "subagent row ({:?}) should stay aligned inside transcript ({:?})",
         row_bounds,
         transcript,
     );
-    let back = cx.debug_bounds("subagent-back").expect("back button");
-    assert!(
-        back.origin.x >= transcript.origin.x && back.top() < transcript.top(),
-        "subagent back button ({:?}) should sit in the right-panel header above transcript ({:?})",
-        back,
-        transcript,
-    );
+    let tabs = cx.debug_bounds("tool-panel-tabs").unwrap();
+    assert!(tabs.bottom() <= transcript.top());
     assert!(
         cx.debug_bounds("tool-row-1").is_some(),
         "a standalone shell result stays visible like in the main agent UI"
@@ -1732,7 +1883,6 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         "live running tool should stay visible like main agent UI"
     );
 
-    // Toggling a tool inside the right-panel subagent transcript must mutate the worker, not the parent.
     let worker_tool = cx.debug_bounds("tool-row-1").expect("worker shell tool");
     cx.simulate_click(worker_tool.center(), Modifiers::default());
     cx.draw_frame().expect("draw expanded worker tool");
@@ -1825,37 +1975,11 @@ fn subagent_view_matches_main_chat_column_width_and_row_grouping() {
         }
     }
 
-    // Back inside the Subagents tab returns to the subagents list inside the right panel.
-    let back = cx.debug_bounds("subagent-back").expect("back button");
-    cx.simulate_click(back.center(), Modifiers::default());
-    cx.draw_frame().expect("draw subagents list");
-    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
-    assert!(cx.debug_bounds("subagent-panel-list").is_some());
-    assert!(cx.debug_bounds("subagent-transcript").is_none());
-    for (query, visible) in [("unrelated", false), ("eXpLoR", true)] {
-        cx.update_window_entity(&state, |state, window, cx| {
-            let search = &state.pane_ref(pane_id).unwrap().chat.worker_search.get().unwrap().0;
-            search.update(cx, |input, cx| input.set_value(query, window, cx));
-        });
-        cx.draw_frame().unwrap();
-        assert_eq!(cx.debug_bounds("subagent-panel-row-Explorer").is_some(), visible);
-    }
-    capture_chat_test(&mut cx, "agent-hub.png");
-    let panel_row = cx
-        .debug_bounds("subagent-panel-row-Explorer")
-        .expect("explorer row inside subagents tab");
-    cx.simulate_click(panel_row.center(), Modifiers::default());
-    cx.draw_frame().expect("reopen explorer from right panel list");
-    assert!(cx.debug_bounds("subagent-transcript").is_some());
-
-    // Closing the Subagents tab closes the right-panel tab while keeping the parent chat visible.
-    let close = cx
-        .debug_bounds("close-subagents-tab")
-        .expect("close subagents tab");
+    let close = cx.debug_bounds("close-subagent-tab-Explorer").unwrap();
     cx.simulate_click(close.center(), Modifiers::default());
-    cx.draw_frame().expect("draw after closing subagents tab");
-    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_none());
+    cx.draw_frame().expect("close the worker transcript");
     assert!(cx.debug_bounds("subagent-transcript").is_none());
-    assert!(cx.debug_bounds("subagent-row-Explorer").is_some());
+    assert!(cx.debug_bounds("live-worker-Explorer").is_some());
+    assert!(cx.debug_bounds("subagent-row-Explorer").is_none());
 }
 

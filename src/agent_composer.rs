@@ -142,7 +142,7 @@ fn agent_approval_diff_review_never_answers_until_an_explicit_decision() {
 
 #[cfg(test)]
 #[test]
-fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
+fn agent_worker_detail_keeps_composer_and_approvals_through_request_replacement() {
     use crate::resize_tests::{DrawFrame, TestAppContext, open_app};
     use agent_bridge::AgentEvent;
     use gpui::{Modifiers, VisualContext};
@@ -173,13 +173,14 @@ fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
                 }],
             },
         );
-        chat.worker_view = Some(WorkerView::new(0, "Reviewer".into(), false, None));
         chat.requests.extend([first, second]);
+        let id = app.projects[0].sessions[0].panes[0].id;
+        assert!(app.attach_worker_view(id, 0, "Reviewer", cx));
         cx.notify();
     });
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("subagent-transcript").is_some());
-    assert!(cx.debug_bounds("agent-composer-input").is_none());
+    assert!(cx.debug_bounds("agent-composer-input").is_some());
     assert!(cx.debug_bounds("agent-request-panel").is_some());
     drop(cancelled);
     cx.update_window_entity(&state, |app, _, cx| {
@@ -202,6 +203,7 @@ fn agent_inline_worker_approvals_survive_cancellation_and_replacement() {
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-request-panel").is_none());
     assert!(cx.debug_bounds("subagent-transcript").is_some());
+    assert!(cx.debug_bounds("agent-composer-input").is_some());
 }
 
 fn panel(tokens: &ThemeTokens) -> gpui::Div {
@@ -930,7 +932,6 @@ impl AppState {
             && let Some(input) = self
                 .focused_pane_id
                 .and_then(|id| self.pane_ref(id))
-                .filter(|pane| !pane.chat.has_inline_worker())
                 .and_then(|pane| pane.input_state.clone())
         {
             input.update(cx, |input, cx| input.focus(window, cx));
@@ -941,7 +942,6 @@ impl AppState {
     pub(super) fn can_edit_follow_ups(&self, pane: &TerminalPane) -> bool {
         !pane.chat.follow_ups.is_empty()
             && pane.chat.active
-            && !pane.chat.has_inline_worker()
             && !pane.chat.plan_mode
             && pane.chat.auth.is_none()
             && pane.chat.requests.is_empty()
@@ -1054,7 +1054,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let count = pane.chat.follow_ups.len();
-        if count == 0 || pane.chat.has_inline_worker() {
+        if count == 0 {
             return None;
         }
         let id = pane.id;
@@ -1391,7 +1391,6 @@ impl AppState {
             && pane.chat.active
             && pane.chat.native_follow_up.is_none()
             && pane.chat.requests.is_empty()
-            && !pane.chat.has_inline_worker()
             && !pane.input_submitting
             && pane.chat.auth.is_none()
             && pane.input_state.is_some()

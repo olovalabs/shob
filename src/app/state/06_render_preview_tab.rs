@@ -728,13 +728,7 @@ impl AppState {
                 }
             }
             if agent_layout && closing_selected_tab && next.is_none() {
-                if self.pane_ref(owner).is_some_and(|pane| pane.subagents_tab_open) {
-                    self.show_subagents_tab(owner, window, cx);
-                } else if self.pane_ref(owner).is_some_and(|pane| pane.context_tab_open) {
-                    self.show_context_tab(owner, window, cx);
-                } else if self.pane_ref(owner).is_some_and(|pane| pane.chat.plan_tab.is_some()) {
-                    self.select_plan_tab(owner, window, cx);
-                } else {
+                if !self.select_remaining_tool_panel(owner, window, cx) {
                     self.show_tool_panel_chooser(owner, window, cx);
                 }
             } else if self.focused_pane_id == Some(pane_id) {

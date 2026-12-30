@@ -2009,6 +2009,29 @@ impl AuthModal {
 
 type ModelBridge = agent_bridge::AgentBridge;
 
+#[derive(Default)]
+struct WorkerComposer {
+    restored: std::cell::RefCell<String>,
+    editor: std::cell::OnceCell<(Entity<InputState>, gpui::Subscription)>,
+    generation: std::cell::OnceCell<u64>,
+    revision: u64,
+    sending: Option<gpui::Task<()>>,
+    delivery: Option<Result<SharedString, SharedString>>,
+}
+
+impl WorkerComposer {
+    fn from_draft(text: String) -> Self {
+        Self { restored: text.into(), ..Self::default() }
+    }
+
+    fn draft(&self, cx: &App) -> String {
+        match self.editor.get() {
+            Some((input, _)) => input.read(cx).text().to_string(),
+            None => self.restored.borrow().clone(),
+        }
+    }
+}
+
 struct WorkerView {
     accepts_events: bool,
     live_events: bool,
@@ -2017,16 +2040,12 @@ struct WorkerView {
     index: usize,
     id: String,
     conversation_key: String,
-    in_right_panel: bool,
     messages: Vec<Arc<ChatMessage>>,
     last_saved_reply: Option<usize>,
     preview_position: Option<(u32, usize)>,
     saved_result: Option<String>,
     show_result: bool,
     cancellation: Option<WorkerCancellation>,
-    composer: std::cell::OnceCell<(Entity<InputState>, gpui::Subscription, u64)>,
-    sending: Option<gpui::Task<()>>,
-    delivery: Option<Result<SharedString, SharedString>>,
     _cancel: Option<gpui::Task<()>>,
     expanded: HashSet<usize>,
     full_output: HashSet<usize>,
@@ -2061,46 +2080,8 @@ struct WorkerRowSnapshot {
 }
 
 impl WorkerRowSnapshot {
-    fn group_label(rows: &[Self]) -> SharedString {
-        let mut parts = Vec::new();
-        for status in ["finished", "failed", "was cancelled", "was interrupted", "is idle", "reported"] {
-            let count = rows.iter().filter(|row| row.status == status).count();
-            if count > 0 {
-                let noun = if count == 1 { "agent" } else { "agents" };
-                let outcome = status.trim_start_matches("was ").trim_start_matches("is ");
-                parts.push(format!("{count} {noun} {outcome}"));
-            }
-        }
-        let mut live = rows.iter().filter(|row| row.is_active());
-        if let Some(row) = live.next() {
-            let others = live.count();
-            if others > 0 {
-                parts.push(format!("{} agents working", others + 1));
-            } else {
-                parts.push(row.inline_label.to_string());
-            }
-            if let Some(detail) = &row.detail {
-                parts.push(if others > 0 { format!("{}: {detail}", row.title) } else { detail.to_string() });
-            }
-        }
-        parts.join(", ").into()
-    }
-
     fn is_active(&self) -> bool {
         matches!(self.status, "is starting" | "is working")
-    }
-
-    fn with_progress(mut self, visible: &[Arc<ChatMessage>]) -> Self {
-        if let Some(tool) = visible[self.index].tool.as_ref()
-            && tool.name == crate::agent_protocol::subagent_tool::NAME
-        {
-            if self.is_active() {
-                self.detail = worker_progress(tool).or(self.detail);
-            } else if self.status == "was interrupted" && tool.state == ToolState::Failed {
-                self.detail = worker_detail(&tool.preview);
-            }
-        }
-        self
     }
 }
 
@@ -2137,6 +2118,22 @@ struct ToolGroupSummary {
 /// One virtualized transcript unit. Settled history stays measured and is not
 /// rebuilt when the active reply grows.
 enum ChatRow {
+    Subagents {
+        start: usize,
+        running: usize,
+        total: usize,
+        expanded: bool,
+    },
+    Worker {
+        start: usize,
+        slot: usize,
+        position: usize,
+        last: bool,
+    },
+    WorkerToggle {
+        start: usize,
+        hidden: usize,
+    },
     Worked {
         start: usize,
         elapsed_ms: Option<u64>,
@@ -2145,17 +2142,6 @@ enum ChatRow {
         open: bool,
         has_details: bool,
         calls: usize,
-    },
-    Subagents {
-        start: usize,
-        rows: Vec<WorkerRowSnapshot>,
-        label: SharedString,
-        open: bool,
-    },
-    Worker {
-        start: usize,
-        group: usize,
-        position: usize,
     },
     ToolGroup {
         start: usize,
@@ -2199,14 +2185,15 @@ struct ChatRowKey(usize, ChatRowKind);
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum ChatRowKind {
     Worked,
+    Subagents,
+    Worker(usize),
+    WorkerToggle,
     Tools,
     FinishedTools(usize),
     ReadGroup,
     ReadPath,
     ReadGroupClosed,
     Message,
-    Subagents,
-    Worker(usize),
     Running,
 }
 
@@ -2221,14 +2208,15 @@ impl ChatRow {
     fn scroll_key(&self) -> ChatRowKey {
         match self {
             Self::Worked { start, .. } => ChatRowKey(*start, ChatRowKind::Worked),
+            Self::Subagents { start, .. } => ChatRowKey(*start, ChatRowKind::Subagents),
+            Self::Worker { start, position, .. } => ChatRowKey(*start, ChatRowKind::Worker(*position)),
+            Self::WorkerToggle { start, .. } => ChatRowKey(*start, ChatRowKind::WorkerToggle),
             Self::Message { index, .. }
             | Self::ToolCall { index, .. }
             | Self::DeferredAssistant { index, .. } => ChatRowKey(*index, ChatRowKind::Message),
             Self::ToolGroup { start, .. } => ChatRowKey(*start, ChatRowKind::Tools),
             Self::ReadGroup { start, .. } => ChatRowKey(*start, ChatRowKind::ReadGroup),
             Self::ReadPath { index, .. } => ChatRowKey(*index, ChatRowKind::ReadPath),
-            Self::Subagents { start, .. } => ChatRowKey(*start, ChatRowKind::Subagents),
-            Self::Worker { start, position, .. } => ChatRowKey(*start, ChatRowKind::Worker(*position)),
             Self::Running(_) => ChatRowKey(usize::MAX, ChatRowKind::Running),
         }
     }
@@ -2250,10 +2238,9 @@ impl WorkedRange {
         self.answer == Some(index) || message.role == ChatRole::Plan
             || message.notice.is_some()
             || message.tool.as_ref().is_some_and(|tool| {
-                tool.structured.is_some() || tool.images.iter().any(|image| image.strong_count() > 0)
+                tool.is_worker_tool() || tool.structured.is_some() || tool.images.iter().any(|image| image.strong_count() > 0)
             })
-            || (self.has_workers && (message.role == ChatRole::Assistant
-                || message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty())))
+            || (self.has_workers && message.role == ChatRole::Assistant)
     }
 }
 
@@ -2332,11 +2319,6 @@ impl ChatRowCache {
 
     fn invalidate_workers(&mut self) {
         self.workers_dirty = true;
-        let first = self
-            .workers
-            .first()
-            .map_or(self.state.cursor, |worker| worker.index);
-        self.invalidate_from(first);
     }
 
     fn release_cached(&mut self) -> Self {

@@ -1,3 +1,91 @@
+#[derive(Clone, Copy)]
+enum ComposerTarget {
+    Parent(usize),
+    Worker { pane: usize, key: usize },
+}
+
+impl ComposerTarget {
+    fn submit(self, app: &mut AppState, window: &mut Window, cx: &mut Context<AppState>) {
+        match self {
+            Self::Parent(id) => app.submit_agent_prompt(id, window, cx),
+            Self::Worker { pane, key } => app.send_worker_message(pane, key, window, cx),
+        }
+    }
+
+    fn frame(self, chat: bool, tokens: ThemeTokens) -> gpui::Stateful<Div> {
+        let (name, id) = match self {
+            Self::Parent(id) => ("shob-input-bar", id),
+            Self::Worker { key, .. } => ("subagent-composer", key),
+        };
+        div().id((name, id)).debug_selector(move || name.into())
+            .relative().w_full().flex().flex_col()
+            .when(chat, |bar| bar.rounded(px(20.)).border_1().px(px(7.)).pt(px(12.)).pb(px(7.)))
+            .when(!chat, |bar| bar.border_t_1().px(px(12.)).pt(px(11.)).pb(px(10.)))
+            .border_color(tokens.editor_bar_border).bg(tokens.editor_bar_bg)
+    }
+
+    fn editor(
+        self,
+        input: &Entity<InputState>,
+        chat: bool,
+        prefix: Option<Div>,
+        cx: &App,
+    ) -> gpui_component::scroll::Scrollable<gpui::Stateful<Div>> {
+        let (name, selector, id) = match self {
+            Self::Parent(id) => ("shob-input-wrapper", "agent-composer-input", id),
+            Self::Worker { key, .. } => ("subagent-composer-input", "subagent-composer-input", key),
+        };
+        div().id((name, id)).debug_selector(move || selector.into())
+            .w_full().min_h(px(30.)).max_h(px(220.)).overflow_y_scrollbar()
+            .flex().items_start()
+            .when(!chat, |wrapper| wrapper.font_family(MONO_FONT).text_size(px(14.)))
+            .child(div().flex_1().min_w_0().flex().items_center().child(
+                Input::new(input).appearance(false).bordered(false).focus_bordered(false)
+                    .cleanable(false).when(chat, |input| agent_appearance::content(input, cx))
+                    .px_0().py_0().when_some(prefix, |input, prefix| input.prefix(prefix)),
+            ))
+    }
+
+    fn prompt(input: AnyElement, chat: bool) -> Div {
+        div().w_full()
+            .when(chat, |input| input.px(px(4.)).mb(px(17.)))
+            .when(!chat, |input| input.mt(px(12.)))
+            .child(input)
+    }
+
+    fn toolbar(chat: bool) -> Div {
+        div().flex().items_center().gap(px(if chat { 6. } else { 8. }))
+            .when(chat, |row| row.flex_wrap())
+    }
+
+    fn send_button(self, enabled: bool, label: &'static str, tokens: ThemeTokens, cx: &mut Context<AppState>) -> gpui::Stateful<Div> {
+        let (name, id) = match self {
+            Self::Parent(id) => ("agent-send", id),
+            Self::Worker { key, .. } => ("subagent-send", key),
+        };
+        div().id((name, id)).debug_selector(move || name.into())
+            .size(px(28.)).flex_shrink_0().rounded_full().flex().items_center().justify_center()
+            .role(gpui::Role::Button).aria_label(label)
+            .bg(if enabled { tokens.primary_btn_bg } else { tokens.card_hover })
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+            .when(enabled, |button| button.tab_index(0).cursor_pointer()
+                .hover(|button| button.bg(tokens.primary_btn_hover))
+                .focus_visible(|button| button.bg(tokens.primary_btn_hover))
+                .on_key_down(cx.listener(move |app, event: &KeyDownEvent, window, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                        self.submit(app, window, cx);
+                    }
+                }))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |app, _, window, cx| {
+                    cx.stop_propagation();
+                    self.submit(app, window, cx);
+                })))
+            .child(svg().path("icons/arrow-up.svg").size(px(17.))
+                .text_color(if enabled { tokens.primary_btn_fg } else { tokens.text_muted }))
+    }
+}
+
 impl AppState {
     fn render_shob_input_bar(
         &self,
@@ -8,14 +96,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let pane_id = pane.id;
+        let target = ComposerTarget::Parent(pane_id);
         let focused_composer = pane.chat.active;
-        if focused_composer && pane.chat.has_inline_worker() {
-            return agent_appearance::column(cx)
-                .mx_auto()
-                .id(("shob-composer-stack", pane_id))
-                .flex_shrink_0()
-                .children(self.render_agent_request(pane, &tokens, window, cx));
-        }
         let has_prompt = !pane.input_prompt_empty || !pane.attachments.is_empty();
         let show_voice_call = !has_prompt
             && pane.chat.auth.is_none()
@@ -52,16 +134,17 @@ impl AppState {
         let input_element = if let Some(input_state) = &pane.input_state {
             let browser_mentioned = pane.chat.active && pane.input_browser_mentioned;
             let skill_mentioned = pane.chat.active && pane.input_skill_mentioned;
-            div()
-                .id(("shob-input-wrapper", pane_id))
-                .debug_selector(|| "agent-composer-input".to_string())
-                .w_full()
-                .min_h(px(30.0))
-                .max_h(px(220.0))
-                .overflow_y_scrollbar()
-                .flex()
-                .items_start()
-                .when(!focused_composer, |wrapper| wrapper.font_family(MONO_FONT).text_size(px(14.0)))
+            let prefix = if browser_mentioned {
+                Some(div().debug_selector(|| "agent-browser-icon".into())
+                    .self_start().h(rems(1.25)).flex().items_center()
+                    .child(img("icons/browser-color.png").size(px(16.))))
+            } else if skill_mentioned {
+                Some(div().self_start().h(rems(1.25)).flex().items_center()
+                    .child(svg().path("icons/sparkle.svg").size(px(15.)).text_color(tokens.ring)))
+            } else {
+                None
+            };
+            target.editor(input_state, focused_composer, prefix, cx)
                 .capture_action(cx.listener(
                     move |this, _: &gpui_component::input::Paste, _, cx| {
                         if this.paste_composer_image(pane_id, cx) {
@@ -103,35 +186,6 @@ impl AppState {
                         pane.history_index = None;
                     }
                 }))
-                .child(
-                    div().flex_1().flex().items_center().child(
-                        Input::new(input_state)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .cleanable(false)
-                            .when(focused_composer, |input| agent_appearance::content(input, cx))
-                            .px_0()
-                            .py_0()
-                            .when(browser_mentioned, |input| {
-                                input.prefix(
-                                    div()
-                                        .debug_selector(|| "agent-browser-icon".to_string())
-                                        .self_start()
-                                        .h(rems(1.25))
-                                        .flex()
-                                        .items_center()
-                                        .child(img("icons/browser-color.png").size(px(16.0))),
-                                )
-                            })
-                            .when(skill_mentioned && !browser_mentioned, |input| {
-                                input.prefix(
-                                    div().self_start().h(rems(1.25)).flex().items_center()
-                                        .child(svg().path("icons/sparkle.svg").size(px(15.0)).text_color(tokens.ring)),
-                                )
-                            }),
-                    ),
-                )
                 .into_any_element()
         } else {
             div()
@@ -295,6 +349,9 @@ impl AppState {
         };
         stack
             .id(("shob-composer-stack", pane_id))
+            .when(pane.chat.active, |stack| stack.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                this.worker_tree_shortcut(pane_id, event, cx);
+            })))
             .when(pane.chat.active, |stack| stack.font_family(cx.theme().font_family.clone()).text_color(tokens.chat().foreground)
                 .pb(px(if show_welcome_context { 8.0 } else { 12.0 })))
             .flex()
@@ -349,22 +406,7 @@ impl AppState {
                 stack.child(self.render_composer_context_strip(pane, &tokens, window, cx))
             })
             .child(
-        div()
-            .id(("shob-input-bar", pane_id))
-            .debug_selector(|| "shob-input-bar".to_string())
-            .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .px(px(12.0))
-            .pt(px(11.0))
-            .pb(px(10.0))
-            .when(pane.chat.active, |bar| {
-                bar.rounded(px(20.0)).border_1().px(px(7.0)).pt(px(12.0)).pb(px(7.0))
-            })
-            .when(!pane.chat.active, |bar| bar.border_t_1())
-            .border_color(tokens.editor_bar_border)
-            .bg(bar_bg)
+        target.frame(focused_composer, tokens)
             .can_drop(|value, _, _| {
                 value.downcast_ref::<ExternalPaths>().is_some_and(|paths| {
                     paths
@@ -411,11 +453,8 @@ impl AppState {
                 div().flex().flex_col()
                     .when(pane.chat.active, |row| row.flex_col_reverse())
                     .children(plan_decision.is_none().then(||
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(if pane.chat.active { 6.0 } else { 8.0 }))
-                    .when(pane.chat.active, |row| row.flex_wrap().child(
+                ComposerTarget::toolbar(focused_composer)
+                    .when(pane.chat.active, |row| row.child(
                         div().id(("agent-attach-file", pane_id))
                             .debug_selector(|| "agent-attach-file".into())
                             .size(px(28.0)).flex_shrink_0()
@@ -485,27 +524,7 @@ impl AppState {
                         row.child(self.render_voice_call_button(pane_id, tokens, cx))
                     })
                     .when(!pane.chat.visible_running() && !show_voice_call, |row| row.child(
-                        div().id(("agent-send", pane_id)).debug_selector(|| "agent-send".into())
-                            .size(px(28.0)).flex_shrink_0().rounded_full()
-                            .flex().items_center().justify_center()
-                            .role(gpui::Role::Button).aria_label("Send message")
-                            .bg(if has_prompt { tokens.primary_btn_bg } else { tokens.card_hover })
-                            .when(has_prompt, |button| button.tab_index(0).cursor_pointer()
-                                .hover(|button| button.bg(tokens.primary_btn_hover))
-                                .focus_visible(|button| button.bg(tokens.primary_btn_hover)))
-                            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                    cx.stop_propagation();
-                                    this.submit_agent_prompt(pane_id, window, cx);
-                                }
-                            }))
-                            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Send message").build(window, cx))
-                            .child(svg().path("icons/arrow-up.svg").size(px(17.0))
-                                .text_color(if has_prompt { tokens.primary_btn_fg } else { tokens.text_muted }))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.submit_agent_prompt(pane_id, window, cx);
-                            })),
+                        target.send_button(has_prompt, "Send message", tokens, cx),
                     ))
                     ))
                     // Agent metadata lives in the right-side info drawer.
@@ -590,11 +609,7 @@ impl AppState {
             .child(if let Some(revision) = plan_decision {
                 self.render_plan_feedback(pane_id, revision, input_element, tokens, cx)
             } else {
-                div()
-                    .w_full()
-                    .when(pane.chat.active, |input| input.px(px(4.0)).mb(px(17.0)))
-                    .when(!pane.chat.active, |input| input.mt(px(12.0)))
-                    .child(input_element)
+                ComposerTarget::prompt(input_element, focused_composer)
             }))
             .when(!pane.chat.active, |bar| {
                 bar.child(

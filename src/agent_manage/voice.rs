@@ -406,7 +406,7 @@ impl Manage {
         let inserted = owner.update(cx, |app, cx| {
             let Some(input) = app
                 .pane_ref(pane_id)
-                .filter(|pane| !pane.chat.has_inline_worker() && pane.chat.auth.is_none())
+                .filter(|pane| pane.chat.auth.is_none())
                 .and_then(|pane| pane.input_state.clone())
             else {
                 return false;

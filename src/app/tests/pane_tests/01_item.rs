@@ -126,7 +126,6 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         cfg!(embedded_browser)
     );
     assert!(cx.debug_bounds("tool-panel-choose-context").is_some());
-    assert!(cx.debug_bounds("tool-panel-choose-subagents").is_none());
     cx.simulate_keystrokes("s a");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-chooser").is_some());
@@ -366,7 +365,6 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
     click(&mut cx, "add-tool-panel-surface");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("tool-panel-choose-context").is_some());
-    assert!(cx.debug_bounds("tool-panel-choose-subagents").is_none());
     cx.simulate_keystrokes("c");
     cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("agent-context-surface").is_some());
@@ -429,21 +427,14 @@ fn tool_panel_switches_tabs_without_replacing_terminals() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-panel-choose-subagents").is_some());
+    assert!(cx.debug_bounds("tool-panel-choose-subagents").is_none());
     cx.simulate_keystrokes("s");
     cx.draw_frame().unwrap();
-    assert!(cx.debug_bounds("tool-panel-subagents-tab").is_some());
-    assert!(cx.debug_bounds("subagent-panel-list").is_some());
-    assert!(cx.debug_bounds("files-workspace").is_none());
-    app_state.read_with(&cx, |state, cx| {
-        let saved = state.saved_workspace(cx);
-        let pane = saved.projects[0].sessions[0].panes.iter().find(|pane| pane.id == owner).unwrap();
-        assert!(pane.subagents.as_ref().is_some_and(|subagents| subagents.open && subagents.selected));
-        assert_eq!(pane.tool_panel_order.last(), Some(&workspace_state::ToolPanelTab::Subagents));
-    });
-    click(&mut cx, "close-subagents-tab");
-    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("tool-panel-chooser").is_some());
     assert!(cx.debug_bounds("tool-panel-subagents-tab").is_none());
+    assert!(cx.debug_bounds("subagent-panel-list").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.draw_frame().unwrap();
     assert!(cx.debug_bounds("files-workspace").is_some());
     cx.update_window_entity(&app_state, |state, window, cx| {
         state.select_tool_panel_tab(owner, second, window, cx);

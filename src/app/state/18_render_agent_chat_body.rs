@@ -42,24 +42,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let visible = pane.chat.visible_messages();
-        if let Some(view) = pane
-            .chat
-            .worker_view
-            .as_ref()
-            .filter(|view| !view.in_right_panel)
-        {
-            minimap.take();
-            if let Some(row) = view.live_row(visible) {
-                return self.render_worker_view(pane, view, &row, window, cx);
-            }
-            let workers = subagent_chat::rows(visible);
-            if let Some(worker) = workers
-                .iter()
-                .find(|row| row.index == view.index && row.worker.id == view.id)
-            {
-                return self.render_worker_view(pane, view, worker, window, cx);
-            }
-        }
         let pane_id = pane.id;
         if visible.is_empty() {
             minimap.take();
@@ -260,9 +242,10 @@ impl AppState {
         });
         let list_state = source.list_state.clone();
         let view = window.current_view();
+        let use_focused_scrollbar = agent_layout && !worker;
         let focused_scrollbar = self
             .pane_ref(pane_id)
-            .filter(|_| !worker && agent_layout)
+            .filter(|_| use_focused_scrollbar)
             .and_then(|pane| {
                 let scrollbar = pane.chat.focused_scrollbar.borrow();
                 Some((scrollbar.as_ref()?.entity_id(), pane.chat.scrollbar_metrics.clone()))
@@ -353,7 +336,7 @@ impl AppState {
             None
         };
 
-        let scrollbar = (!agent_layout || worker).then(|| {
+        let scrollbar = (!use_focused_scrollbar).then(|| {
             let scrollbar = ChatScrollbarHandle {
                 list: list_state.clone(),
                 focused_track: None,
@@ -467,6 +450,7 @@ impl AppState {
             .collect()
     }
 
+    #[cfg(test)]
     fn build_chat_rows(
         chat: &PaneChat,
         running: bool,
@@ -524,12 +508,23 @@ impl AppState {
             cache.invalidate_from(from);
             cache.activity = None;
         }
+        if cache.workers_dirty {
+            let workers = Self::worker_row_snapshots(&subagent_chat::rows(visible));
+            // A later wait can change the original launch, even across turns.
+            if let Some((old, new)) = cache.workers.iter().zip(&workers).find(|(old, new)| {
+                old.index != new.index || old.id != new.id || old.is_active() != new.is_active()
+            }) {
+                let from = old.index.min(new.index);
+                cache.invalidate_from(from);
+            } else if let Some(removed) = cache.workers.get(workers.len()) {
+                let from = removed.index;
+                cache.invalidate_from(from);
+            }
+            cache.workers = workers;
+            cache.workers_dirty = false;
+        }
         if !cache.dirty {
             return std::rc::Rc::clone(source.row_cache);
-        }
-        if cache.workers_dirty {
-            cache.workers = Self::worker_row_snapshots(&subagent_chat::rows(visible));
-            cache.workers_dirty = false;
         }
         cache.message_count = visible.len();
         cache.running = running;
@@ -539,8 +534,8 @@ impl AppState {
             rows,
             checkpoints,
             state,
-            workers,
             activity,
+            workers,
             refresh_group_tail,
             ..
         } = &mut *cache;
@@ -561,7 +556,6 @@ impl AppState {
                 live: true,
             });
         }
-        let mut worker_index = workers.partition_point(|worker| worker.index < cursor);
         while cursor < visible.len() {
             let checkpoint = ChatRowCheckpoint {
                 cursor,
@@ -573,14 +567,14 @@ impl AppState {
             let message = &visible[cursor];
             if message.worked_end > cursor && worked.is_none_or(|range| range.start != cursor) {
                 checkpoints.push(checkpoint);
+                let details = &visible[cursor..message.worked_end];
                 let range = WorkedRange {
-                    has_workers: workers.get(worker_index).is_some_and(|row| row.index < message.worked_end),
+                    has_workers: details.iter().any(|detail| detail.tool.as_deref().is_some_and(ChatTool::is_worker_tool)),
                     start: cursor,
                     end: message.worked_end,
                     answer: message.worked_answer,
                     open: false,
                 };
-                let details = &visible[cursor..message.worked_end];
                 let (mut calls, mut has_failure, mut has_details) = (0, false, false);
                 let mut stopped = false;
                 for (offset, detail) in details.iter().enumerate() {
@@ -630,49 +624,40 @@ impl AppState {
                 while cursor < range.end && !range.visible_when_folded(cursor, &visible[cursor]) {
                     cursor += 1;
                 }
-                worker_index = workers.partition_point(|worker| worker.index < cursor);
-                continue;
-            }
-            if message
-                .tool
-                .as_ref()
-                .is_some_and(|tool| !tool.workers.is_empty())
-            {
-                let start = cursor;
-                cursor += 1;
-                while message.tool.as_ref().is_some_and(|tool| tool.acp_child.is_none())
-                    && cursor < visible.len()
-                    && visible[cursor]
-                        .tool
-                        .as_ref()
-                        .is_some_and(|tool| !tool.workers.is_empty() && tool.acp_child.is_none())
-                {
-                    cursor += 1;
-                }
-                if worker_index < workers.len() && workers[worker_index].index < cursor {
-                    let mut block = Vec::new();
-                    while worker_index < workers.len() && workers[worker_index].index < cursor {
-                        block.push(workers[worker_index].clone().with_progress(visible));
-                        worker_index += 1;
-                    }
-                    checkpoints.push(checkpoint);
-                    let open = block.len() > 1 && source.toggled_rows.is_some_and(|keys| {
-                        keys.contains(&ChatRowKey(start, ChatRowKind::Subagents))
-                    });
-                    let label = WorkerRowSnapshot::group_label(&block);
-                    let group = rows.len();
-                    let count = block.len();
-                    rows.push(ChatRow::Subagents { start, rows: block, label, open });
-                    if open {
-                        for position in 0..count {
-                            checkpoints.push(checkpoint);
-                            rows.push(ChatRow::Worker { start, group, position });
-                        }
-                    }
-                }
                 continue;
             }
             let read_end = worked.map_or(visible.len(), |range| range.end);
+            if message.tool.as_deref().is_some_and(ChatTool::is_worker_tool) {
+                let start = cursor;
+                cursor += 1;
+                while cursor < read_end && visible[cursor].tool.as_deref().is_some_and(ChatTool::is_worker_tool) {
+                    cursor += 1;
+                }
+                let first = workers.partition_point(|row| row.index < start);
+                let end = workers.partition_point(|row| row.index < cursor);
+                let batch = &workers[first..end];
+                if batch.is_empty() {
+                    continue;
+                }
+                let running = batch.iter().filter(|row| row.is_active()).count();
+                let total = batch.len();
+                let expanded = source.toggled_rows.is_some_and(|keys| keys.contains(&ChatRowKey(start, ChatRowKind::Subagents)));
+                let compact = running.min(3);
+                let shown = if expanded { total } else { compact };
+                checkpoints.push(checkpoint);
+                rows.push(ChatRow::Subagents { start, running, total, expanded });
+                let active = (first..end).filter(|&slot| workers[slot].is_active());
+                let past = (first..end).rev().filter(|&slot| !workers[slot].is_active());
+                for (position, slot) in active.chain(past).take(shown).enumerate() {
+                    checkpoints.push(checkpoint);
+                    rows.push(ChatRow::Worker { start, slot, position, last: position + 1 == shown });
+                }
+                if compact > 0 && total > compact {
+                    checkpoints.push(checkpoint);
+                    rows.push(ChatRow::WorkerToggle { start, hidden: total - shown });
+                }
+                continue;
+            }
             if tool_file_activity::starts_read_group(visible, cursor, read_end) {
                 let start = cursor;
                 while cursor < read_end
@@ -730,7 +715,7 @@ impl AppState {
                     if message.role == ChatRole::Thinking {
                         has_live_reasoning |= message.streaming;
                     } else if let Some(tool) = message.tool.as_ref().filter(|tool| {
-                        message.role == ChatRole::Tool && tool.workers.is_empty() && tool.groups_with_activity()
+                        message.role == ChatRole::Tool && tool.groups_with_activity()
                     }) {
                         running_calls += usize::from(tool.state == ToolState::Running);
                     } else { break; }
@@ -850,6 +835,24 @@ impl AppState {
         std::rc::Rc::clone(source.row_cache)
     }
 
+    fn worker_tree_shortcut(&mut self, pane_id: usize, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key != "a" || event.keystroke.modifiers != gpui::Modifiers::alt() {
+            return;
+        }
+        let Some(pane) = self.pane_ref(pane_id) else { return };
+        let target = {
+            let cache = pane.chat.row_cache.borrow();
+            cache.rows.iter().rev().find_map(|row| match row {
+                ChatRow::Subagents { start, running, total, expanded } if *total > (*running).min(3) => Some((*start, *expanded)),
+                _ => None,
+            })
+        };
+        if let Some((start, expanded)) = target {
+            self.toggle_chat_fold(pane_id, false, ChatRowKey(start, ChatRowKind::Subagents), expanded, cx);
+            cx.stop_propagation();
+        }
+    }
+
     #[cfg(test)]
     fn render_chat_row(
         snapshot: &ChatSnapshot,
@@ -924,6 +927,54 @@ impl AppState {
             _ => None,
         };
         let inner: AnyElement = match row {
+            ChatRow::Subagents { start, running, total, expanded } => {
+                let more = *total > (*running).min(3);
+                let summary = if *running == 0 { format!("· {total} past") } else { format!("· {running} running") };
+                let line = div().debug_selector(|| "live-workers".into())
+                    .w_full().flex().items_center().gap(px(8.)).font_family(MONO_FONT).text_size(px(13.))
+                    .child(div().text_color(tokens.link).font_weight(gpui::FontWeight::SEMIBOLD).child("Subagents"))
+                    .child(div().flex_1().truncate().text_color(tokens.chat().muted).child(summary))
+                    .when(more, |line| line.child("Alt+A"));
+                if more {
+                    fold_header("worker-group", ChatRowKey(*start, ChatRowKind::Subagents), *expanded)
+                        .h(px(20.)).when(*running == 0, |line| line.debug_selector(|| "toggle-live-workers".into()))
+                        .child(line).into_any_element()
+                } else {
+                    line.h(px(20.)).into_any_element()
+                }
+            }
+            ChatRow::Worker { slot, .. } => {
+                let row = &cached.workers[*slot];
+                let detail = row.detail.clone().or_else(|| {
+                    let app = snapshot.host.app.upgrade()?;
+                    let pane = app.read(cx).pane_ref(snapshot.pane_id)?;
+                    let tool = pane.chat.visible_messages().get(row.index)?.tool.as_deref()?;
+                    (!worker && row.is_active() && tool.workers.len() == 1).then(|| worker_progress(tool)).flatten()
+                });
+                let line = div().w_full().min_w_0().h(px(24.)).flex().items_center()
+                    .font_family(MONO_FONT).text_size(px(13.)).text_color(tokens.chat().muted)
+                    .child(Self::worker_avatar(row.avatar, 18., tokens.is_dark))
+                    .child(div().ml(px(6.)).max_w(px(220.)).truncate().font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(if row.status == "failed" { tokens.block_failure } else { tokens.link })
+                        .child(row.title.clone()))
+                    .when(!row.is_active() || detail.is_none(), |line| line.child(div().ml(px(8.)).child(row.status)))
+                    .when_some(detail, |line, text| line.child(div().ml(px(8.)).min_w_0().flex_1().truncate().child(text)));
+                if worker {
+                    line.into_any_element()
+                } else {
+                    Self::worker_row_button(line, snapshot.pane_id, row, &snapshot.host)
+                        .hover(move |style| style.text_color(tokens.chat().foreground))
+                        .focus_visible(move |style| style.bg(tokens.sidebar_item_active))
+                        .into_any_element()
+                }
+            }
+            ChatRow::WorkerToggle { start, hidden } => {
+                fold_header("worker-more", ChatRowKey(*start, ChatRowKind::Subagents), *hidden == 0)
+                    .debug_selector(|| "toggle-live-workers".into())
+                    .h(px(19.)).font_family(MONO_FONT).text_size(px(13.))
+                    .child(if *hidden == 0 { "… collapse".to_owned() } else { format!("… {hidden} more — expand") })
+                    .into_any_element()
+            }
             ChatRow::Worked {
                 start,
                 elapsed_ms,
@@ -984,39 +1035,6 @@ impl AppState {
                         div().debug_selector(|| "turn-report".into()).min_w_0().truncate().text_size(px(12.)).child(report)
                     ))
                     .when(*has_details, |header| header.child(tool_activity_chevron(*open, tokens)))
-                    .into_any_element()
-            }
-            ChatRow::Subagents { rows, .. } if rows.len() == 1 => {
-                let row = &rows[0];
-                let worker = Self::render_worker_row(snapshot.pane_id, row, tokens, &snapshot.host);
-                if let Some(report) = &row.review {
-                    div().w_full().min_w_0().flex().flex_col().gap(px(6.)).child(worker)
-                        .child(report.render(snapshot.pane_id, &row.id, tokens, &snapshot.host))
-                        .into_any_element()
-                } else {
-                    worker
-                }
-            }
-            ChatRow::Subagents { start, rows, open, label } => {
-                let start = *start;
-                let key = ChatRowKey(start, ChatRowKind::Subagents);
-                let was_open = *open;
-                fold_header("subagent-list", key, was_open)
-                    .child(div().flex().flex_shrink_0().gap(px(3.)).children(
-                        rows.iter().take(3).map(|row| Self::worker_avatar(row.avatar, 15., tokens.is_dark))
-                    ))
-                    .child(div().min_w_0().truncate().child(label.clone()))
-                    .child(tool_activity_chevron(*open, tokens))
-                    .into_any_element()
-            }
-            ChatRow::Worker { group, position, .. } => {
-                let ChatRow::Subagents { rows, .. } = &cached.rows[*group] else { unreachable!() };
-                tool_activity_branch(tokens)
-                    .ml(px(6.)).py(px(2.))
-                    .child(Self::render_worker_row(snapshot.pane_id, &rows[*position], tokens, &snapshot.host))
-                    .when_some(rows[*position].review.as_ref(), |row, report| {
-                        row.flex().flex_col().child(report.render(snapshot.pane_id, &rows[*position].id, tokens, &snapshot.host))
-                    })
                     .into_any_element()
             }
             ChatRow::ToolGroup {
@@ -1120,11 +1138,11 @@ impl AppState {
             && matches!(row, ChatRow::Message { message, .. } if message.role == ChatRole::User);
         let row_gap = match row {
             _ if focused_user => 20.0,
+            ChatRow::Subagents { running, expanded, .. } if *running > 0 || *expanded => 0.0,
+            ChatRow::Worker { last, .. } if !last || matches!(cached.rows.get(index + 1), Some(ChatRow::WorkerToggle { .. })) => 0.0,
             ChatRow::DeferredAssistant { .. } => 0.0,
             ChatRow::Message { message, copy_range: None, .. }
                 if message.role == ChatRole::Assistant => 0.0,
-            ChatRow::Subagents { open: true, .. } => 0.0,
-            ChatRow::Worker { .. } if matches!(cached.rows.get(index + 1), Some(ChatRow::Worker { .. })) => 0.0,
             ChatRow::ToolGroup { open: true, .. } => 0.0,
             ChatRow::ReadGroup { summary, .. } => if summary.open { 0.0 } else { 5.0 },
             ChatRow::ReadPath { last, .. } => if *last { 5.0 } else { 0.0 },
@@ -1164,7 +1182,6 @@ impl AppState {
                                     && pane.chat.conversation_key == conversation.as_ref()
                                     && pane.chat.messages.len() == index + 1
                                     && pane.chat.view_visible.get()
-                                    && !pane.chat.has_inline_worker()
                                     && pane.chat.publish_stream_tail(None)
                                 {
                                     pane.chat.notify_content(cx);

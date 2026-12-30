@@ -531,9 +531,7 @@ impl AppState {
     ) {
         let Some(input) = self
             .pane_ref(pane_id)
-            .filter(|pane| {
-                pane.chat.auth.is_none() && !pane.input_submitting && !pane.chat.has_inline_worker()
-            })
+            .filter(|pane| pane.chat.auth.is_none() && !pane.input_submitting)
             .and_then(|pane| pane.input_state.clone())
         else {
             window.push_notification(
@@ -595,12 +593,7 @@ impl AppState {
     ) -> bool {
         let Some(input) = self
             .pane_ref(pane_id)
-            .filter(|pane| {
-                pane.chat.active
-                    && pane.chat.auth.is_none()
-                    && !pane.chat.has_inline_worker()
-                    && !pane.input_submitting
-            })
+            .filter(|pane| pane.chat.active && pane.chat.auth.is_none() && !pane.input_submitting)
             .and_then(|pane| pane.input_state.clone())
         else {
             window.push_notification(

@@ -358,7 +358,6 @@ impl VoiceCall {
             && self.generation == pane.generation
             && self.conversation == pane.chat.conversation_key
             && pane.chat.active
-            && !pane.chat.has_inline_worker()
             && pane.chat.auth.is_none()
     }
 
@@ -470,7 +469,7 @@ impl AppState {
             return;
         }
         let Some(pane) = self.pane_ref(id).filter(|pane| {
-            pane.chat.active && !pane.chat.has_inline_worker() && pane.chat.auth.is_none()
+            pane.chat.active && pane.chat.auth.is_none()
         }) else {
             return;
         };

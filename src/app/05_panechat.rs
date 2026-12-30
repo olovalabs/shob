@@ -42,29 +42,24 @@ impl PaneChat {
         if self.focused_scrollbar.borrow().is_some() {
             count += 1;
         }
-        if self.worker_view.is_some() {
+        if self.worker_panel.get().is_some() {
             count += 1;
         }
         count
     }
 
     fn transcript_focused(&self, window: &Window, cx: &App) -> bool {
+        let focused = |focus: &gpui::FocusHandle| {
+            focus.is_focused(window) || focus.contains_focused(window, cx)
+        };
         self.active
-            && self.transcript_focus.get().is_some_and(|focus| {
-                focus.is_focused(window) || focus.contains_focused(window, cx)
-            })
-    }
-
-    fn has_inline_worker(&self) -> bool {
-        self.worker_view
-            .as_ref()
-            .is_some_and(|view| !view.in_right_panel)
+            && (self.transcript_focus.get().is_some_and(focused)
+                || self.worker_panel.get().is_some_and(|panel| focused(&panel.read(cx).focus)))
     }
 
     /// Called once per drained content batch, never from rendering itself.
     fn notify_content(&self, cx: &mut App) {
         if self.view_visible.get()
-            && !self.has_inline_worker()
             && let Some(view) = self.view.borrow().as_ref()
         {
             view.update(cx, |_, cx| cx.notify());
@@ -114,18 +109,10 @@ impl PaneChat {
     }
 
     fn notify_worker_view(&self, cx: &mut App) {
-        if let Some(view) = &self.worker_view {
-            if view.in_right_panel {
-                if let Some(panel_view) = self.worker_panel_view.borrow().as_ref() {
-                    panel_view.update(cx, |_, cx| cx.notify());
-                }
-            } else if self.view_visible.get()
-                && let Some(view) = self.view.borrow().as_ref()
-            {
-                view.update(cx, |_, cx| cx.notify());
-            }
-        } else if let Some(panel_view) = self.worker_panel_view.borrow().as_ref() {
-            panel_view.update(cx, |_, cx| cx.notify());
+        if self.worker_selected
+            && let Some(view) = self.worker_panel.get()
+        {
+            view.update(cx, |_, cx| cx.notify());
         }
     }
 
@@ -138,7 +125,6 @@ impl PaneChat {
     fn editing_files(&self) -> bool {
         self.running
             && self.status != SessionStatus::Error
-            && !self.has_inline_worker()
             && self.messages.iter().rev()
                 .take_while(|message| message.role != ChatRole::User)
                 .filter_map(|message| message.tool.as_ref())
@@ -458,12 +444,9 @@ impl PaneChat {
         }
         self.cwd = Some(cwd);
         self.finish_worker_streams(true);
-        self.worker_view = None;
         self.worker_hub = Default::default();
         self.worker_hub_error = None;
         self.worker_poll.take();
-        self.worker_filter = Default::default();
-        self.worker_search.take();
         self.bridge = Some(bridge);
         self.bridge_model = self.selected_model.clone();
         self.bridge_needs_context = true;
@@ -963,7 +946,14 @@ impl WorkerStream {
 }
 
 impl PaneChat {
+    fn selected_worker_key(&self) -> Option<usize> {
+        if !self.worker_selected { return None; }
+        let view = self.worker_view.as_ref()?;
+        self.worker_tabs.iter().find(|tab| tab.index == view.index && tab.id == view.id).map(|tab| tab.key)
+    }
+
     fn park_worker_view(&mut self) {
+        self.worker_panel.take();
         if let Some(view) = self.worker_view.take()
             && (self.running || self.detached_workers.contains(&view.id))
             && view.live_events && self.worker_streams.len() < WorkerStream::MAX_WORKERS
@@ -1041,7 +1031,7 @@ enum WorkerCancellation {
 }
 
 impl WorkerView {
-    fn new(index: usize, id: String, in_right_panel: bool, load: Option<gpui::Task<()>>) -> Self {
+    fn new(index: usize, id: String, load: Option<gpui::Task<()>>) -> Self {
         let conversation_key = format!("worker-{index}-{id}");
         Self {
             accepts_events: false,
@@ -1051,16 +1041,12 @@ impl WorkerView {
             index,
             id,
             conversation_key,
-            in_right_panel,
             messages: Vec::new(),
             last_saved_reply: None,
             preview_position: None,
             saved_result: None,
             show_result: false,
             cancellation: None,
-            composer: Default::default(),
-            sending: None,
-            delivery: None,
             _cancel: None,
             expanded: HashSet::new(),
             full_output: HashSet::new(),
@@ -1303,8 +1289,6 @@ pub struct TerminalPane {
     tool_panel_hidden: bool,
     context_tab_open: bool,
     context_tab_selected: bool,
-    subagents_tab_open: bool,
-    subagents_tab_selected: bool,
     tool_panel_chooser: Option<gpui::FocusHandle>,
     tool_panel_file_restore: Option<PathBuf>,
     tool_panel_scroll: Option<gpui::ScrollHandle>,
@@ -1414,7 +1398,6 @@ const AGENT_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/context", "Inspect context, usage and transcript"),
     ("/export", "Save the transcript as JSON or HTML"),
     ("/resume", "Find and reopen a thread"),
-    ("/subagents", "Open the subagent panel"),
     ("/settings", "Open Shob settings"),
     ("/hotkeys", "View or change keyboard shortcuts"),
     ("/skills", "Browse installed skills"),
@@ -1605,8 +1588,6 @@ impl TerminalPane {
             tool_panel_hidden: false,
             context_tab_open: false,
             context_tab_selected: false,
-            subagents_tab_open: false,
-            subagents_tab_selected: false,
             tool_panel_chooser: None,
             tool_panel_file_restore: None,
             tool_panel_scroll: None,

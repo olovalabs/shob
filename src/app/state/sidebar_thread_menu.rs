@@ -242,10 +242,6 @@ impl ThreadCollaborationMenu {
     }
 }
 
-fn collaboration_chat_pane(pane: &TerminalPane) -> bool {
-    AppState::thread_pane_is_chat(pane) && !pane.chat.has_inline_worker()
-}
-
 fn sidebar_snooze_menu(
     menu: SidebarPopup,
     state: &gpui::WeakEntity<AppState>,
@@ -285,7 +281,7 @@ fn sidebar_snooze_menu(
 impl AppState {
     fn thread_collaboration_menu(&self, source: usize) -> Option<ThreadCollaborationMenu> {
         let pane = self.pane_ref(source)?;
-        let native = collaboration_chat_pane(pane) && self.thread_is_open(source);
+        let native = Self::thread_pane_is_chat(pane) && self.thread_is_open(source);
         let mut related: Vec<_> = self
             .thread_lineage(source)
             .into_iter()
@@ -304,17 +300,14 @@ impl AppState {
         related.sort_by_key(|(_, _, blocked)| !blocked);
         let mut targets = Vec::new();
         if native && Self::thread_latest_answer(pane).is_some() {
-            for pane in self
-                .thread_targets(source)
-                .filter(|pane| pane.id != source && !pane.chat.has_inline_worker())
-            {
+            for pane in self.thread_targets(source).filter(|pane| pane.id != source) {
                 let (project, session, _) = self.pane_index[&pane.id];
                 let session = &self.projects[project].sessions[session];
                 let title = self.sidebar_thread_title(session);
                 let label = if session
                     .panes
                     .iter()
-                    .filter(|pane| collaboration_chat_pane(pane))
+                    .filter(|pane| Self::thread_pane_is_chat(pane))
                     .nth(1)
                     .is_some()
                 {
@@ -632,8 +625,8 @@ impl AppState {
             }
             let primary = self.one_mode_pane(session);
             if let Some(collaboration) = primary
-                .filter(|pane| collaboration_chat_pane(pane))
-                .or_else(|| session.panes.iter().find(|pane| collaboration_chat_pane(pane)))
+                .filter(|pane| Self::thread_pane_is_chat(pane))
+                .or_else(|| session.panes.iter().find(|pane| Self::thread_pane_is_chat(pane)))
                 .or(primary)
                 .and_then(|pane| self.thread_collaboration_menu(pane.id))
             {

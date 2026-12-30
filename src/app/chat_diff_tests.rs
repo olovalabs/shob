@@ -27,6 +27,12 @@ fn shob_gpui_review_finding_drafts_a_targeted_fix_without_overwriting_input() {
         cx.notify();
     });
     cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("review-verdict").is_none());
+    for selector in ["toggle-live-workers", "live-worker-Review"] {
+        let target = cx.debug_bounds(selector).unwrap();
+        cx.simulate_click(target.center(), Modifiers::none());
+        cx.draw_frame().unwrap();
+    }
     let action = cx.debug_bounds("review-address-Review-0").expect("action for structured finding");
     cx.simulate_click(action.center(), Modifiers::none());
     cx.draw_frame().unwrap();

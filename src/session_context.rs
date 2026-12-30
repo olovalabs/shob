@@ -446,7 +446,7 @@ impl AppState {
             pane.tool_panel_order = tabs;
             pane.context_tab_open = true;
             pane.context_tab_selected = true;
-            pane.subagents_tab_selected = false;
+            pane.chat.worker_selected = false;
             AppState::set_plan_tab_selected(pane, false, cx);
             pane.tool_panel_hidden = false;
             pane.tool_panel_chooser = None;
@@ -467,18 +467,8 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let fallback_to_subagents = self.pane_ref(pane_id).is_some_and(|pane| {
-            pane.context_tab_selected
-                && pane.subagents_tab_open
-                && self.selected_tool_panel(pane).is_none()
-        });
-        let fallback_to_plan = self.pane_ref(pane_id).is_some_and(|pane| {
-            pane.context_tab_selected
-                && !pane.subagents_tab_open
-                && pane.chat.plan_tab.is_some()
-                && self.selected_tool_panel(pane).is_none()
-        });
         if let Some(pane) = self.pane_mut(pane_id) {
+            let selected = pane.context_tab_selected;
             pane.tool_panel_order
                 .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Context);
             pane.context_tab_open = false;
@@ -486,10 +476,8 @@ impl AppState {
             pane.chat.context_view.tools = false;
             pane.chat.context_view.expanded.clear();
             pane.chat.context_view.inspector = Default::default();
-            if fallback_to_subagents {
-                self.show_subagents_tab(pane_id, window, cx);
-            } else if fallback_to_plan {
-                self.select_plan_tab(pane_id, window, cx);
+            if selected {
+                self.select_remaining_tool_panel(pane_id, window, cx);
             }
             self.schedule_workspace_save(cx);
             cx.notify();

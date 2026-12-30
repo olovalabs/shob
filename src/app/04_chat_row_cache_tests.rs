@@ -495,16 +495,12 @@ mod chat_row_cache_tests {
         build(&chat);
         {
             let cache = snapshot.borrow();
-            assert!(matches!(&cache.rows[1], ChatRow::Subagents { rows, .. }
-                if rows.len() == 1 && rows[0].title == "Updated Title" && rows[0].status == "finished"));
-            assert_eq!(
-                cache
-                    .rows
-                    .iter()
-                    .filter(|row| matches!(row, ChatRow::Subagents { .. }))
-                    .count(),
-                1
-            );
+            assert!(matches!(cache.workers.as_slice(), [row]
+                if row.title == "Updated Title" && row.status == "finished"));
+            assert!(matches!(cache.rows.as_slice(), [
+                ChatRow::Message { index: 0, .. }, ChatRow::Subagents { start: 1, running: 0, total: 1, .. },
+                ChatRow::Message { index: 2, .. }, ChatRow::Message { index: 3, .. }
+            ]));
         }
         worker.status = "failed".into();
         apply(
@@ -516,14 +512,11 @@ mod chat_row_cache_tests {
         );
         build(&chat);
         // The later completed report still wins, exactly as subagent_chat::rows specifies.
-        assert!(
-            matches!(&snapshot.borrow().rows[1], ChatRow::Subagents { rows, .. }
-            if rows[0].status == "finished")
-        );
+        assert_eq!(snapshot.borrow().workers[0].status, "finished");
     }
 
     #[test]
-    fn folded_turn_keeps_subagent_batches_separated_by_parent_text() {
+    fn folded_turn_keeps_worker_batches_at_their_launch_positions() {
         let mut chat = PaneChat::default();
         chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "prompt".into())));
         for batch in ["a", "b"] {
@@ -540,9 +533,9 @@ mod chat_row_cache_tests {
         let cache = build(&chat);
         assert!(matches!(cache.borrow().rows.as_slice(), [
             ChatRow::Message { .. }, ChatRow::Worked { open: false, .. },
-            ChatRow::Message { .. }, ChatRow::Subagents { open: false, .. },
-            ChatRow::Message { .. }, ChatRow::Subagents { open: false, .. },
-            ChatRow::Message { .. },
+            ChatRow::Message { index: 1, .. }, ChatRow::Subagents { start: 2, total: 2, .. },
+            ChatRow::Message { index: 3, .. }, ChatRow::Subagents { start: 4, total: 2, .. },
+            ChatRow::Message { index: 5, .. },
         ]));
     }
 
@@ -575,7 +568,7 @@ mod chat_row_cache_tests {
     }
 
     #[test]
-    fn restored_worker_group_keeps_the_original_prompt_and_final_answer() {
+    fn restored_workers_keep_the_original_prompt_and_final_answer() {
         let fixture = tempfile::tempdir().unwrap();
         let path = fixture.path().join("default.jsonl");
         let mut log = conversations::Log::at_path(path.clone(), u64::MAX);
@@ -600,16 +593,16 @@ mod chat_row_cache_tests {
         let cache = cache.borrow();
         assert!(matches!(cache.rows.as_slice(), [
             ChatRow::Message { message: prompt, .. }, ChatRow::Worked { open: false, .. },
-            ChatRow::Subagents { rows, .. }, ChatRow::Message { message: reply, .. }
-        ] if prompt.role == ChatRole::User && reply.role == ChatRole::Assistant
-            && rows.len() == 7 && rows.iter().all(|row| row.status == "finished")));
+            ChatRow::Subagents { total: 7, running: 0, expanded: false, .. },
+            ChatRow::Message { message: reply, .. }
+        ] if prompt.role == ChatRole::User && reply.role == ChatRole::Assistant));
+        assert_eq!(cache.workers.len(), 7);
+        assert!(cache.workers.iter().all(|row| row.status == "finished"));
     }
 
     #[test]
-    fn expanded_subagents_keep_one_row_per_worker_after_out_of_order_completions() {
+    fn worker_tree_tracks_out_of_order_completion_at_the_launch() {
         let mut chat = PaneChat { running: true, ..Default::default() };
-        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default()
-            .insert(ChatRowKey(0, ChatRowKind::Subagents));
         let update = |id: usize, status: &str| AgentEvent::Subagents {
             tool_id: "launch".into(),
             workers: subagent_chat::runtime_workers(&serde_json::json!({
@@ -624,11 +617,31 @@ mod chat_row_cache_tests {
             apply(&mut chat, update(id, "completed"));
             let cache = build(&chat);
             let cache = cache.borrow();
-            let ChatRow::Subagents { rows, .. } = &cache.rows[0] else { unreachable!() };
+            let rows = &cache.workers;
             assert_eq!(rows[id].status, "finished");
-            assert_eq!(rows.iter().filter(|row| row.is_active()).count(), 6 - n);
-            assert_eq!(cache.rows.iter().filter(|row| matches!(row, ChatRow::Worker { .. })).count(), 7);
+            assert!(matches!(cache.rows[0], ChatRow::Subagents { running, total: 7, .. } if running == 6 - n));
+            let displayed = cache.rows.iter().filter_map(|row| match row {
+                ChatRow::Worker { slot, .. } => Some(*slot),
+                _ => None,
+            });
+            assert!(displayed.eq((0..7).filter(|&i| rows[i].is_active()).take(3)));
+            assert!(matches!(cache.rows.last(), Some(ChatRow::Running(_))));
         }
+    }
+
+    #[test]
+    fn starting_worker_calls_do_not_join_adjacent_tool_activity() {
+        let mut chat = PaneChat { running: true, ..Default::default() };
+        for name in ["shell", "task", "wait", "grep"] {
+            apply(&mut chat, AgentEvent::ToolStart {
+                id: Some(name.into()), name: name.into(), input: "{}".into(),
+            });
+        }
+        let cache = build(&chat);
+        assert!(matches!(cache.borrow().rows.as_slice(), [
+            ChatRow::Message { index: 0, .. }, ChatRow::Message { index: 3, .. },
+            ChatRow::Running(_)
+        ]));
     }
 
     #[test]
@@ -667,10 +680,17 @@ mod chat_row_cache_tests {
             apply(&mut chat, details(call, "running", false));
         }
         let cache = build(&chat);
-        assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if rows.len() == 2 && rows.iter().all(WorkerRowSnapshot::is_active)
-            && rows[0].detail.as_deref() == Some("Inspect a")
-            && rows[1].detail.as_deref() == Some("Already working")));
+        let progress = |chat: &PaneChat, index: usize| {
+            let worker = &cache.borrow().workers[index];
+            worker_progress(chat.messages[worker.index].tool.as_ref().unwrap())
+        };
+        assert!(matches!(cache.borrow().rows.as_slice(), [
+            ChatRow::Subagents { running: 2, .. }, ChatRow::Worker { slot: 0, .. },
+            ChatRow::Worker { slot: 1, .. }, ChatRow::Running(_)
+        ]));
+        assert!(cache.borrow().workers.iter().all(WorkerRowSnapshot::is_active));
+        assert_eq!(progress(&chat, 0).as_deref(), Some("Inspect a"));
+        assert_eq!(progress(&chat, 1).as_deref(), Some("Already working"));
         apply(&mut chat, AgentEvent::Thinking("Plan".into()));
         apply(&mut chat, preview("a", "Searching"));
         assert!(chat.messages.last().unwrap().streaming);
@@ -680,8 +700,7 @@ mod chat_row_cache_tests {
         for text in ["Reading", "Checking"] {
             apply(&mut chat, preview("a", text));
             build(&chat);
-            assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
-                if rows[0].detail.as_deref() == Some(text)));
+            assert_eq!(progress(&chat, 0).as_deref(), Some(text));
         }
         apply(&mut chat, details("b", "completed", true));
         apply(&mut chat, preview("b", "Stale"));
@@ -696,23 +715,9 @@ mod chat_row_cache_tests {
         assert_eq!(chat.messages[1].tool.as_ref().unwrap().state, ToolState::Completed);
         apply(&mut chat, AgentEvent::Done);
         build(&chat);
-        assert!(matches!(&cache.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if rows.len() == 2 && rows[0].status == "failed" && rows[1].status == "finished"
-            && rows[1].detail.as_deref() == Some("report b")));
-        chat.toggled_rows.entry(chat.conversation_key.clone()).or_default()
-            .insert(ChatRowKey(0, ChatRowKind::Subagents));
-        chat.invalidate_message_row(0);
-        build(&chat);
-        let cache = cache.borrow();
-        let expanded = cache.rows.iter().filter_map(|row| match row {
-            ChatRow::Worker { group, position, .. } => {
-                let ChatRow::Subagents { rows, .. } = &cache.rows[*group] else { unreachable!() };
-                let worker = &rows[*position];
-                Some((worker.id.as_str(), worker.status))
-            }
-            _ => None,
-        }).collect::<Vec<_>>();
-        assert_eq!(expanded, [("child-a", "failed"), ("child-b", "finished")]);
+        assert!(matches!(cache.borrow().workers.as_slice(), [a, b]
+            if a.id == "child-a" && a.status == "failed" && b.id == "child-b"
+            && b.status == "finished" && b.detail.as_deref() == Some("report b")));
     }
 
     #[test]
@@ -736,21 +741,22 @@ mod chat_row_cache_tests {
             id: Some(id.clone()), name: name.clone(), output: "Reviewer (turn 2): Running read\npartial text".into(),
         });
         build(&chat);
-        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if rows[0].detail.as_deref() == Some("Reviewer (turn 2): Running read")));
+        let index = snapshot.borrow().workers[0].index;
+        assert_eq!(worker_progress(chat.messages[index].tool.as_ref().unwrap()).as_deref(),
+            Some("Reviewer (turn 2): Running read"));
 
         apply(&mut chat, AgentEvent::ToolEnd { id: Some(id.clone()), name, output: "Worker disconnected".into(), failed: true });
         apply(&mut chat, AgentEvent::Subagents { tool_id: id.clone(), workers: vec![worker.clone()] });
         build(&chat);
-        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if !rows[0].is_active() && rows[0].detail.as_deref() == Some("Worker disconnected")));
+        assert_eq!(snapshot.borrow().workers[0].status, "was interrupted");
+        assert!(matches!(snapshot.borrow().rows[0], ChatRow::Subagents { running: 0, .. }));
 
         worker.status = "failed".into();
         worker.result = Some("Worker exceeded its turn budget\npartial findings".into());
         apply(&mut chat, AgentEvent::Subagents { tool_id: id, workers: vec![worker] });
         build(&chat);
-        assert!(matches!(&snapshot.borrow().rows[0], ChatRow::Subagents { rows, .. }
-            if rows[0].status == "failed" && rows[0].detail.as_deref() == Some("Worker exceeded its turn budget")));
+        assert!(matches!(snapshot.borrow().workers.as_slice(), [row]
+            if row.status == "failed" && row.detail.as_deref() == Some("Worker exceeded its turn budget")));
     }
 
     #[test]
@@ -1120,6 +1126,16 @@ struct AgentChecklist {
     browsing: bool,
 }
 
+struct WorkerTab {
+    key: usize,
+    index: usize,
+    id: String,
+    title: SharedString,
+    avatar: usize,
+    composer: WorkerComposer,
+    focus_pending: std::cell::Cell<bool>,
+}
+
 struct PaneChat {
     /// Retained render boundary: token delivery never invalidates the app shell.
     view: std::cell::RefCell<Option<Entity<AgentChatView>>>,
@@ -1128,14 +1144,14 @@ struct PaneChat {
     scrollbar_metrics: Rc<std::cell::Cell<(Point<Pixels>, Point<Pixels>)>>,
     view_visible: std::cell::Cell<bool>,
     worker_view: Option<WorkerView>,
+    worker_tabs: Vec<WorkerTab>,
+    worker_selected: bool,
+    next_worker_key: usize,
+    worker_panel: std::cell::OnceCell<Entity<WorkerPanel>>,
     worker_streams: HashMap<String, WorkerStream>,
     detached_workers: HashSet<String>,
-    worker_panel_view: std::cell::RefCell<Option<Entity<SubagentPanelView>>>,
-    worker_panel_focus: std::cell::OnceCell<gpui::FocusHandle>,
     worker_hub: subagent_chat::Hub,
     worker_hub_error: Option<SharedString>,
-    worker_filter: subagent_chat::HubFilter,
-    worker_search: std::cell::OnceCell<(Entity<InputState>, gpui::Subscription)>,
     worker_poll: std::cell::RefCell<Option<gpui::Task<()>>>,
     active: bool,
     info_open: Option<bool>,
@@ -1233,14 +1249,14 @@ impl Default for PaneChat {
             info_open: None,
             info_open_compact: false,
             worker_view: None,
+            worker_tabs: Vec::new(),
+            worker_selected: false,
+            next_worker_key: 1,
+            worker_panel: Default::default(),
             worker_streams: HashMap::new(),
             detached_workers: HashSet::new(),
-            worker_panel_view: Default::default(),
-            worker_panel_focus: Default::default(),
             worker_hub: Default::default(),
             worker_hub_error: None,
-            worker_filter: Default::default(),
-            worker_search: Default::default(),
             worker_poll: Default::default(),
             bridge: None,
             bridge_model: None,
@@ -1336,11 +1352,7 @@ impl Render for AgentChatView {
         self.app
             .update(cx, |app, cx| {
                 if let Some(pane) = app.pane_mut(self.pane_id) {
-                    if let Some(view) = pane.chat.worker_view.as_mut().filter(|v| !v.in_right_panel) {
-                        view.publish_live_tail();
-                    } else {
-                        pane.chat.publish_stream_tail(Some(window.viewport_size().height));
-                    }
+                    pane.chat.publish_stream_tail(Some(window.viewport_size().height));
                 }
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
@@ -1351,25 +1363,40 @@ impl Render for AgentChatView {
     }
 }
 
-/// Child deltas and scroll updates only repaint the retained subagent panel.
-struct SubagentPanelView {
+struct WorkerPanel {
     app: gpui::WeakEntity<AppState>,
     pane_id: usize,
+    focus: gpui::FocusHandle,
 }
 
-impl Render for SubagentPanelView {
+impl Render for WorkerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.app
             .update(cx, |app, cx| {
-                if let Some(pane) = app.pane_mut(self.pane_id)
-                    && let Some(view) = pane.chat.worker_view.as_mut()
-                {
+                if let Some(view) = app.pane_mut(self.pane_id).and_then(|pane| pane.chat.worker_view.as_mut()) {
                     view.publish_live_tail();
                 }
                 let Some(pane) = app.pane_ref(self.pane_id) else {
                     return div().into_any_element();
                 };
-                app.render_subagents_panel_body(pane, window, cx)
+                let Some(view) = pane.chat.worker_view.as_ref() else {
+                    return div().into_any_element();
+                };
+                let visible = pane.chat.visible_messages();
+                if let Some(row) = view.live_row(visible) {
+                    return app.render_worker_view(pane, view, &row, window, cx);
+                }
+                let mut rows = subagent_chat::rows(visible);
+                if view.index == usize::MAX {
+                    pane.chat.worker_hub.supplement(&mut rows);
+                }
+                if let Some(row) = rows.iter().find(|row| row.index == view.index && row.worker.id == view.id) {
+                    return app.render_worker_view(pane, view, row, window, cx);
+                }
+                div()
+                    .p(px(12.))
+                    .child("This subagent is no longer available.")
+                    .into_any_element()
             })
             .unwrap_or_else(|_| div().into_any_element())
     }

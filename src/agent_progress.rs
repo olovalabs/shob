@@ -1,12 +1,11 @@
 use crate::agent_protocol::task_list::{TaskList, TaskStatus};
-use crate::{AppState, ChatMessage, ChatRole, PaneChat, ThemeTokens, ToolState, WorkerRowSnapshot};
+use crate::{AppState, ChatMessage, ChatRole, PaneChat, ThemeTokens, ToolState};
 use gpui::{
     AnyElement, AnyView, App, Context, Div, EntityId, FontWeight, Hsla, KeyDownEvent, Render,
     ScrollStrategy, SharedString, Subscription, UniformListScrollHandle, WeakEntity, Window, div,
     prelude::*, px, relative, uniform_list,
 };
-use gpui_component::{WindowExt as _, tooltip::Tooltip};
-use std::{borrow::Cow, ops::Range};
+use std::ops::Range;
 
 const PAGE: usize = 32;
 const REASONING_WINDOW: usize = 128;
@@ -16,8 +15,6 @@ const TASK_COUNT_LIMIT: usize = 4096;
 enum Section {
     Timeline,
     Tasks,
-    Agents,
-    Tree,
     Thinking,
 }
 
@@ -531,223 +528,6 @@ impl Progress {
             .child(items)
             .into_any_element()
     }
-
-    fn workers(&self, chat: &PaneChat, t: ThemeTokens, cx: &Context<Self>) -> AnyElement {
-        let cache = chat.row_cache.borrow();
-        let mut recent_only = false;
-        let workers = if cache.workers_dirty
-            || cache.conversation.as_deref() != Some(&chat.conversation_key)
-        {
-            // Inline worker views can leave the parent transcript cache cold.
-            let messages = chat.visible_messages();
-            let mut start = messages.len();
-            let mut remaining = 256;
-            for message in messages.iter().rev().take(1024) {
-                let count = message.tool.as_ref().map_or(0, |tool| tool.workers.len());
-                if count > remaining {
-                    break;
-                }
-                remaining -= count;
-                start -= 1;
-            }
-            recent_only = start != 0;
-            let mut rows = crate::subagent_chat::rows(&messages[start..]);
-            for worker in &mut rows {
-                worker.index += start;
-            }
-            Cow::Owned(AppState::worker_row_snapshots(&rows))
-        } else {
-            Cow::Borrowed(cache.workers.as_slice())
-        };
-        if workers.is_empty() {
-            let text = if recent_only {
-                "No workers in the recent activity window."
-            } else {
-                "No workers have been launched in this chat."
-            };
-            return empty(text, t).into_any_element();
-        }
-        let tree = self.section == Section::Tree;
-        let (range, nav) = self.page(workers.len(), PAGE, workers.len() - 1, t, cx);
-        let rows = &workers[range.clone()];
-        let running = rows.iter().filter(|w| w.is_active()).count();
-        let done = rows.iter().filter(|w| w.status == "finished").count();
-        let scope = if recent_only {
-            "Recent · "
-        } else if !chat.running && running > 0 {
-            "Last report · "
-        } else {
-            ""
-        };
-        let mut body = column()
-            .flex_1()
-            .child(
-                row()
-                    .justify_between()
-                    .child(note(
-                        format!(
-                            "{scope}{running} active · {done} of {} complete",
-                            rows.len()
-                        ),
-                        t.text_secondary,
-                    ))
-                    .child(nav),
-            )
-            .child(meter(done, rows.len(), t));
-        let mut cards = div()
-            .id((
-                if tree { "worker-tree" } else { "worker-cards" },
-                range.start,
-            ))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .pr(px(6.))
-            .flex()
-            .gap(px(8.));
-        if tree {
-            body = body.child(row().child(badge("Parent", t.link)).child("Main agent"));
-            cards = cards.flex_col();
-        } else {
-            cards = cards.flex_wrap().content_start();
-        }
-        let mut ordered: Vec<_> = rows.iter().collect();
-        if tree {
-            ordered.sort_by(|a, b| {
-                a.index
-                    .cmp(&b.index)
-                    .then_with(|| a.id.split('.').cmp(b.id.split('.')))
-            });
-        } else {
-            ordered.sort_by_key(|row| !row.is_active());
-        }
-        for (i, worker) in ordered.into_iter().enumerate() {
-            cards = cards.child(self.worker_card(i, worker, chat, t));
-        }
-        body.child(cards).into_any_element()
-    }
-
-    fn worker_card(
-        &self,
-        i: usize,
-        worker: &WorkerRowSnapshot,
-        chat: &PaneChat,
-        t: ThemeTokens,
-    ) -> impl IntoElement + use<> {
-        let tree = self.section == Section::Tree;
-        let color = match worker.status {
-            "finished" => t.block_success,
-            "failed" => t.block_failure,
-            "was cancelled" | "was interrupted" => t.block_warning,
-            _ if worker.is_active() => t.link,
-            _ => t.text_secondary,
-        };
-        let index = worker.index;
-        let tool = chat
-            .visible_messages()
-            .get(index)
-            .and_then(|message| message.tool.as_deref());
-        let detail = if worker.is_active() {
-            tool.and_then(|tool| tool.workers.iter().take(128).find(|w| w.id == worker.id))
-                .and_then(|w| w.activity.as_deref())
-                .map(SharedString::from)
-                .or_else(|| {
-                    tool.filter(|tool| tool.name == crate::agent_protocol::subagent_tool::NAME)
-                        .and_then(crate::worker_progress)
-                })
-        } else {
-            None
-        }
-        .or_else(|| worker.detail.clone())
-        .or_else(|| tool.and_then(|tool| crate::worker_detail(&tool.display.view.subtitle)));
-        let path = worker
-            .id
-            .rsplit_once('.')
-            .filter(|_| !worker.id.contains(':'));
-        let parent = path.map_or("Main", |(parent, _)| parent);
-        let depth = if path.is_some() {
-            worker.id.matches('.').take(6).count()
-        } else {
-            0
-        };
-        let owner = self.owner.clone();
-        let pane_id = self.pane_id;
-        let id = worker.id.clone();
-        let open = move |window: &mut Window, cx: &mut App| {
-            let _ = owner.update(cx, |app, cx| {
-                if !app
-                    .active_session()
-                    .is_some_and(|session| session.kind == crate::SessionKind::Agent)
-                {
-                    window.close_dialog(cx);
-                }
-                app.open_worker_view(pane_id, index, &id, window, cx)
-            });
-        };
-        let mut card = column()
-            .id(("open-worker", i))
-            .gap(px(5.))
-            .p(px(11.))
-            .bg(t.card_bg)
-            .border_1()
-            .border_color(t.card_border)
-            .rounded_lg()
-            .role(gpui::Role::Button)
-            .tab_index(0)
-            .cursor_pointer()
-            .hover(move |s| s.bg(t.card_hover))
-            .focus_visible(move |s| s.border_color(t.ring))
-            .on_key_down({
-                let open = open.clone();
-                move |event: &KeyDownEvent, window, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        open(window, cx);
-                    }
-                }
-            })
-            .on_click(move |_, window, cx| open(window, cx));
-        if tree {
-            card = card.flex_none().ml(px(14. + 18. * depth as f32)).child(
-                note(
-                    format!("└─ {} → {}", excerpt(parent), excerpt(&worker.id)),
-                    t.text_secondary,
-                )
-                .truncate(),
-            );
-        } else {
-            card = card
-                .flex_basis(px(234.))
-                .flex_grow(1.)
-                .max_w(relative(1.))
-                .child(
-                    note(
-                        format!("Step {} · {}", index + 1, excerpt(&worker.id)),
-                        t.text_muted,
-                    )
-                    .truncate(),
-                );
-        }
-        card = card.child(
-            row()
-                .child(AppState::worker_avatar(worker.avatar, 15., t.is_dark))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(excerpt(&worker.title)),
-                )
-                .child(badge(worker.status, color)),
-        );
-        if let Some(detail) = detail {
-            card = card
-                .child(note(detail.clone(), t.text_secondary).truncate())
-                .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx));
-        }
-        card
-    }
 }
 
 impl Render for Progress {
@@ -765,8 +545,6 @@ impl Render for Progress {
         for (section, name) in [
             (Section::Timeline, "Timeline"),
             (Section::Tasks, "Tasks"),
-            (Section::Agents, "Agents"),
-            (Section::Tree, "Dependencies"),
             (Section::Thinking, "Thinking"),
         ] {
             tabs = tabs.child(button(
@@ -784,7 +562,6 @@ impl Render for Progress {
         let body = match self.section {
             Section::Timeline => self.timeline(chat.visible_messages().len(), t, cx),
             Section::Tasks => self.tasks(chat.checklist.list.as_ref(), t, cx),
-            Section::Agents | Section::Tree => self.workers(chat, t, cx),
             Section::Thinking => self.thinking(chat, t, cx),
         };
         if let Some(view) = view

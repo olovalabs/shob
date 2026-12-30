@@ -98,21 +98,24 @@ impl AppState {
                                         .into_iter()
                                         .filter(|tab| match tab {
                                             workspace_state::ToolPanelTab::Plan => false,
+                                            workspace_state::ToolPanelTab::Worker(_) => self.settings.restore.agent_history,
                                             workspace_state::ToolPanelTab::Pane(id) => is_saved(*id),
                                             _ => true,
                                         })
                                         .collect(),
                                     tool_panel_hidden: pane.tool_panel_hidden,
                                     context_tab_open: pane.context_tab_open,
-                                    subagents: (pane.subagents_tab_open || pane.chat.worker_view.is_some()).then(|| {
-                                        let worker = pane.chat.worker_view.as_ref();
-                                        workspace_state::SavedSubagentsTab {
-                                            open: pane.subagents_tab_open,
-                                            selected: pane.subagents_tab_open && pane.subagents_tab_selected,
-                                            worker_index: worker.map(|view| view.index),
-                                            worker_id: worker.map(|view| view.id.clone()),
-                                        }
-                                    }),
+                                    subagents: (self.settings.restore.agent_history && !pane.chat.worker_tabs.is_empty())
+                                        .then(|| workspace_state::SavedWorkerView {
+                                            selected_tab: pane.chat.selected_worker_key(),
+                                            tabs: pane.chat.worker_tabs.iter().map(|tab| workspace_state::SavedWorkerTab {
+                                                key: tab.key,
+                                                index: tab.index,
+                                                id: tab.id.clone(),
+                                                draft: tab.composer.draft(cx),
+                                            }).collect(),
+                                            ..Default::default()
+                                        }),
                                     context_tab_selected: pane.context_tab_selected,
                                     tool_panel_chooser_open: pane.tool_panel_chooser.is_some(),
                                     tool_panel_file: if pane.tool_panel {
@@ -470,7 +473,7 @@ impl AppState {
             .into_iter()
             .map(|bot| (bot.id.clone(), bot))
             .collect();
-        let mut restored_workers: Vec<(usize, usize, String)> = Vec::new();
+        let mut restored_workers = Vec::new();
         let mut focus_by_session: HashMap<usize, Option<usize>> = HashMap::new();
 
         self.sidebar_threads = saved_threads
@@ -583,7 +586,6 @@ impl AppState {
                     pane.tool_panel_order
                         .retain(|tab| *tab != workspace_state::ToolPanelTab::Plan);
                     pane.tool_panel_hidden = saved_pane.tool_panel_hidden;
-                    let saved_subagents = saved_pane.subagents.unwrap_or_default();
                     pane.tool_panel_chooser = saved_pane
                         .tool_panel_chooser_open
                         .then(|| cx.focus_handle());
@@ -740,15 +742,8 @@ impl AppState {
                     }
                     pane.context_tab_open = saved_pane.context_tab_open;
                     pane.context_tab_selected = pane.context_tab_open && saved_pane.context_tab_selected;
-                    pane.subagents_tab_open = saved_subagents.open && pane.chat.visible_messages().iter()
-                        .any(|message| message.tool.as_ref().is_some_and(|tool| !tool.workers.is_empty()));
-                    pane.subagents_tab_selected = pane.subagents_tab_open && saved_subagents.selected;
-                    if pane.subagents_tab_open
-                        && self.settings.restore.agent_history
-                        && let (Some(worker_index), Some(worker_id)) =
-                            (saved_subagents.worker_index, saved_subagents.worker_id)
-                    {
-                        restored_workers.push((pane.id, worker_index, worker_id));
+                    if self.settings.restore.agent_history && let Some(saved) = saved_pane.subagents {
+                        restored_workers.push((pane.id, saved));
                     }
 
                     pane.terminal_subscription = Some(terminal_subscription);
@@ -916,10 +911,10 @@ impl AppState {
         self.restore_missing_bot_threads(cx);
 
         self.rebuild_session_index();
-        self.restore_tool_panel_tabs();
-        for (pane_id, worker_index, worker_id) in restored_workers {
-            self.restore_worker_view(pane_id, worker_index, &worker_id, cx);
+        for (pane_id, saved) in restored_workers {
+            self.restore_worker_tabs(pane_id, saved, cx);
         }
+        self.restore_tool_panel_tabs();
         let restored_changes: Vec<_> = self
             .projects
             .iter()
@@ -951,7 +946,6 @@ impl AppState {
             .flat_map(|session| &session.panes)
             .filter(|pane| {
                 pane.context_tab_selected
-                    || pane.subagents_tab_selected
                     || pane.tool_panel_tab.is_some()
                     || !pane.tool_panel_order.is_empty()
             })
@@ -962,8 +956,8 @@ impl AppState {
             let Some(owner) = self.pane_mut(id) else {
                 continue;
             };
-            let selected = if owner.subagents_tab_selected {
-                Some(ToolPanelTab::Subagents)
+            let selected = if let Some(key) = owner.chat.selected_worker_key() {
+                Some(ToolPanelTab::Worker(key))
             } else if owner.context_tab_selected {
                 Some(ToolPanelTab::Context)
             } else {
@@ -1096,9 +1090,6 @@ impl AppState {
                     if let Some(id) = view.read(cx).minimap.as_ref().map(|v| v.entity_id()) {
                         App::notify(cx, id);
                     }
-                    App::notify(cx, view.entity_id());
-                }
-                if let Some(view) = pane.chat.worker_panel_view.borrow().as_ref() {
                     App::notify(cx, view.entity_id());
                 }
             }

@@ -202,7 +202,6 @@ impl AppState {
                                         })
                                         .on_click(host.listener(move |this, _, window, cx| {
                                             if let Some(pane) = this.pane_ref(pane_id)
-                                                && !pane.chat.has_inline_worker()
                                                 && let Some(input) = pane.input_state.clone()
                                                 && input.read(cx).value().trim().is_empty()
                                             {
@@ -433,7 +432,6 @@ impl AppState {
 
     fn worker_row_button(
         element: Div,
-        (id_prefix, selector_prefix): (&'static str, &'static str),
         pane_id: usize,
         row: &WorkerRowSnapshot,
         host: &UiHost,
@@ -442,11 +440,11 @@ impl AppState {
         let id = row.id.clone();
         element
             .id(SharedString::from(format!(
-                "{id_prefix}-{pane_id}-{index}-{id}"
+                "live-worker-{pane_id}-{index}-{id}"
             )))
             .debug_selector({
                 let id = id.clone();
-                move || format!("{selector_prefix}-{id}")
+                move || format!("live-worker-{id}")
             })
             .tab_index(0)
             .role(gpui::Role::Button)
@@ -466,127 +464,28 @@ impl AppState {
             }))
     }
 
-    fn render_worker_row_card(
-        id_prefix: &'static str,
-        selector_prefix: &'static str,
-        pane_id: usize,
-        row: &WorkerRowSnapshot,
-        depth: usize,
-        tokens: ThemeTokens,
-        host: &UiHost,
-    ) -> AnyElement {
-        Self::worker_row_button(div(), (id_prefix, selector_prefix), pane_id, row, host)
-            .ml(px(14.0) * depth.min(6) as f32)
-            .min_w_0()
-            .min_h(px(32.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(12.0))
-            .rounded(px(8.0))
-            .bg(tokens.card_bg)
-            .text_size(px(13.0))
-            .hover(move |style| style.bg(tokens.card_hover))
-            .focus_visible(move |style| style.bg(tokens.sidebar_item_active))
-            .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(px(180.0))
-                    .flex_shrink_0()
-                    .truncate()
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(tokens.text_primary)
-                    .child(row.title.clone()),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(match row.status {
-                        "finished" => tokens.block_success,
-                        "failed" | "was cancelled" | "was interrupted" => tokens.block_failure,
-                        _ => tokens.text_muted,
-                    })
-                    .child(row.status),
-            )
-            .when_some(row.detail.clone(), |line, detail| {
-                line.child(div().flex_1().min_w_0().truncate().text_size(px(12.0))
-                    .text_color(tokens.text_muted).child(detail))
-            })
-            .into_any_element()
+    fn can_resume_worker_hub(&self, pane: &TerminalPane) -> bool {
+        let chat = &pane.chat;
+        !self.clear_data_running && chat.active && chat.worker_selected && !pane.tool_panel_hidden
+            && !chat.running && chat.bridge.is_none() && chat.shob_session_id.is_some()
+            && !chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
     }
 
-    fn render_worker_row(
-        pane_id: usize,
-        row: &WorkerRowSnapshot,
-        tokens: ThemeTokens,
-        host: &UiHost,
-    ) -> AnyElement {
-        let chat = tokens.chat();
-        Self::worker_row_button(
-            tool_activity_row(tokens).h(px(28.)).gap(px(8.)),
-            ("subagent", "subagent-row"),
-            pane_id,
-            row,
-            host,
-        )
-        .rounded(px(5.))
-        .when(row.status == "failed", |line| line.text_color(tokens.block_failure))
-        .when(row.status == "finished", |line| line.text_color(tokens.block_success))
-        .hover(move |line| line.text_color(chat.foreground))
-        .focus_visible(move |line| {
-            line.bg(tokens.sidebar_item_hover).text_color(chat.foreground)
-        })
-        .when_some(row.detail.clone(), |line, detail| {
-            line.aria_description(detail.clone()).tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
-            })
-        })
-        .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
-        .child(div().min_w_0().truncate().child(row.inline_label.clone()))
-        .when_some(row.detail.clone(), |line, detail| {
-            let id = row.id.clone();
-            line.child(div().debug_selector(move || format!("subagent-detail-{id}"))
-                .flex_1().min_w_0().truncate().text_size(px(12.)).text_color(chat.muted).child(detail))
-        })
-        .into_any_element()
-    }
-
-    fn worker_reconnect(pane: &TerminalPane, cx: &mut Context<Self>) -> Option<Button> {
-        use gpui_component::button::ButtonVariants as _;
-        if pane.chat.shob_session_id.is_none() || pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available)
-            || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
-        {
-            return None;
+    fn resume_worker_hub(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        let Some(pane) = self.active_session().and_then(|session| session.panes.iter().find(|p| p.id == pane_id))
+            .filter(|pane| self.can_resume_worker_hub(pane)) else { return };
+        let cwd = self.agent_working_directory(pane);
+        // A parked prewarm only activates on a parent prompt, not a worker query.
+        if self.native_warmup.as_ref().is_some_and(|warm| warm.pane_id == pane_id) {
+            self.native_warmup = None;
         }
-        let pane_id = pane.id;
-        Some(Button::new(("subagent-connect", pane_id)).small().ghost()
-            .label("Connect to Agent Hub")
-            .debug_selector(|| "subagent-connect".into())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                let Some(pane) = this.pane_ref(pane_id) else { return };
-                if this.clear_data_running || pane.chat.running || pane.chat.shob_session_id.is_none()
-                    || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
-                { return; }
-                let cwd = this.agent_working_directory(pane);
-                if this.native_warmup.as_ref().is_some_and(|warm| warm.pane_id == pane_id) {
-                    this.native_warmup = None;
-                }
-                let Some(pane) = this.pane_mut(pane_id) else { return };
-                let restore = pane.chat.worker_view.as_ref().map(|view| (view.index, view.id.clone(), view.in_right_panel));
-                if let Err(error) = pane.chat.ensure_agent(cwd, None) {
-                    window.push_notification(Notification::new().title("Could not connect to Agent Hub")
-                        .message(error), cx);
-                    return;
-                }
-                if let Some((index, id, right)) = restore {
-                    this.attach_worker_view(pane_id, index, &id, right, cx);
-                }
-                if let Some(pane) = this.pane_ref(pane_id) {
-                    pane.chat.notify_worker_view(cx);
-                }
-                cx.notify();
-            })))
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        match pane.chat.ensure_agent(cwd, None) {
+            Ok(()) => Self::watch_worker_hub(pane, cx),
+            Err(error) => pane.chat.worker_hub_error = Some(error.into()),
+        }
+        pane.chat.notify_worker_view(cx);
+        cx.notify();
     }
 
     fn watch_worker_hub(pane: &TerminalPane, cx: &mut Context<Self>) {
@@ -601,9 +500,9 @@ impl AppState {
                 let Ok(Some(query)) = this.update(cx, |this, _| {
                     let pane = this.pane_ref(pane_id)?;
                     let visible = this.active_session().is_some_and(|s| s.panes.iter().any(|p| p.id == pane_id))
-                        && (pane.chat.has_inline_worker() || pane.subagents_tab_selected && !pane.tool_panel_hidden);
+                        && pane.chat.worker_selected && !pane.tool_panel_hidden;
                     if !pane.chat.active || (!visible && !pane.chat.worker_hub.agents.values().any(|a| a.worker.is_active())
-                        && pane.chat.worker_view.as_ref().is_none_or(|v| v.sending.is_none())) {
+                        && !pane.chat.worker_tabs.iter().any(|tab| tab.composer.sending.is_some())) {
                         return None;
                     }
                     let bridge = pane.chat.bridge.as_ref().filter(|bridge| bridge.worker_available())?;
@@ -683,27 +582,34 @@ impl AppState {
     fn send_worker_message(
         &mut self,
         pane_id: usize,
-        input: &Entity<InputState>,
+        key: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.pane_mut(pane_id) else { return };
-        let Some(view) = pane.chat.worker_view.as_ref() else { return };
-        let Some((current, _, generation)) = view.composer.get() else { return };
-        if view.sending.is_some() || current != input
-            || pane.chat.worker_hub.agents.get(&view.id).is_none_or(|a| a.generation != *generation)
+        if pane.chat.selected_worker_key() != Some(key)
+            || pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
         {
             return;
         }
+        let Some(slot) = pane.chat.worker_tabs.iter().position(|tab| tab.key == key) else { return };
+        let tab = &pane.chat.worker_tabs[slot];
+        let Some((input, _)) = tab.composer.editor.get() else { return };
+        let Some(&generation) = tab.composer.generation.get() else { return };
+        if tab.composer.sending.is_some()
+            || pane.chat.worker_hub.agents.get(&tab.id).is_none_or(|a| a.generation != generation)
+        {
+            return;
+        }
+        let Some(bridge) = pane.chat.bridge.as_ref().filter(|bridge| bridge.worker_available()) else { return };
+        let Some(target) = Self::hub_target(pane, tab.index, &tab.id) else { return };
         let text = input.read(cx).value();
         let message = text.trim();
         if message.is_empty() { return; }
-        let Some(target) = Self::hub_target(pane, view.index, &view.id) else { return };
-        let Some(bridge) = pane.chat.bridge.as_ref() else { return };
+        let revision = tab.composer.revision;
         let reply = bridge.agent_query(serde_json::json!({
-            "type": "steer_subagent", "subagentId": view.id, "message": message, "target": target,
+            "type": "steer_subagent", "subagentId": tab.id, "message": message, "target": target,
         }));
-        let input = input.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let result = match reply {
                 Ok(reply) => smol::future::race(
@@ -717,21 +623,26 @@ impl AppState {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(pane) = this.pane_mut(pane_id) else { return };
-                let Some(view) = pane.chat.worker_view.as_mut() else { return };
-                if view.composer.get().is_none_or(|(current, _, _)| current != &input) { return; }
-                view.sending = None;
-                view.delivery = Some(match result {
+                let Some(tab) = pane.chat.worker_tabs.iter_mut().find(|tab| tab.key == key) else { return };
+                tab.composer.sending = None;
+                tab.composer.delivery = Some(match result {
                     Ok(_) => {
-                        // Keep this worker's bridge alive until the next authoritative
-                        // snapshot, even when the operator immediately switches panes.
-                        if let Some(agent) = pane.chat.worker_hub.agents.get_mut(&view.id) {
-                            agent.worker.status = "running".into();
-                        }
-                        if input.read(cx).value() == text {
+                        if tab.composer.revision == revision
+                            && let Some((input, _)) = tab.composer.editor.get()
+                        {
                             input.update(cx, |state, cx| state.set_value("", window, cx));
                         }
-                        view.show_result = false;
-                        view.list_state.follow_tail();
+                        if let Some(agent) = pane.chat.worker_hub.agents.get_mut(&tab.id)
+                            && agent.generation == generation
+                        {
+                            agent.worker.status = "running".into();
+                            if let Some(view) = pane.chat.worker_view.as_mut()
+                                && view.index == tab.index && view.id == tab.id
+                            {
+                                view.show_result = false;
+                                view.list_state.follow_tail();
+                            }
+                        }
                         Ok("Message accepted".into())
                     }
                     Err(error) => Err(error.into()),
@@ -739,9 +650,9 @@ impl AppState {
                 pane.chat.notify_worker_view(cx);
             });
         });
-        let view = pane.chat.worker_view.as_mut().unwrap();
-        view.sending = Some(task);
-        view.delivery = None;
+        let composer = &mut pane.chat.worker_tabs[slot].composer;
+        composer.sending = Some(task);
+        composer.delivery = None;
         pane.chat.notify_worker_view(cx);
     }
 
@@ -753,53 +664,98 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        use gpui_component::button::ButtonVariants as _;
         let pane_id = pane.id;
-        if let Some(connect) = Self::worker_reconnect(pane, cx) {
-            return Some(div().p(px(8.)).child(connect));
-        }
-        if let Some(error) = &pane.chat.worker_hub_error {
-            return Some(div().p(px(8.)).text_size(px(12.)).text_color(tokens.block_failure).child(error.clone()));
-        }
-        let agent = pane.chat.worker_hub.lookup(row.worker)?;
-        let mut footer = div().w_full().flex().flex_col().gap(px(5.)).p(px(8.))
-            .text_size(px(12.)).text_color(tokens.text_secondary);
-        if let Some(model) = &agent.model {
-            footer = footer.child(div().min_w_0().truncate().child(model.clone()));
-        }
-        if row.index != usize::MAX && let Some(usage) = &agent.worker.activity {
+        let key = pane.chat.selected_worker_key()?;
+        let tab = pane.chat.worker_tabs.iter().find(|tab| tab.key == key
+            && tab.index == view.index && tab.id == view.id)?;
+        let composer = &tab.composer;
+        let agent = pane.chat.worker_hub.lookup(row.worker);
+        let worker = agent.map_or(row.worker, |agent| &agent.worker);
+        let mut footer = agent_appearance::column(cx).mx_auto().flex_shrink_0().flex().flex_col().gap(px(5.)).pb(px(12.));
+        if let Some(usage) = &worker.activity && worker.activity != row.worker.activity {
             footer = footer.child(usage.clone());
         }
-        if agent.can_message && pane.chat.bridge.as_ref().is_some_and(ModelBridge::worker_available) {
-            let (input, _, generation) = view.composer.get_or_init(|| {
-                let input = cx.new(|cx| InputState::new(window, cx)
-                    .placeholder("Message this subagent").max_bytes(65536));
-                let sub = cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { secondary: false }) {
-                        this.send_worker_message(pane_id, input, window, cx);
-                    }
-                });
-                (input, sub, agent.generation)
-            });
-            if *generation != agent.generation {
-                return Some(footer.child("Worker replaced. Reopen it to send a message."));
+
+        let reason = if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp) {
+            Some("ACP subagents are read-only.")
+        } else if agent.is_some_and(|agent| agent.advisor) {
+            Some("Advisors are read-only.")
+        } else if pane.chat.worker_hub_error.is_some() {
+            Some("Connection unavailable")
+        } else if pane.chat.worker_hub.session.is_empty()
+            && (pane.chat.shob_session_id.is_some() || pane.chat.bridge.is_some())
+        {
+            Some("Connecting…")
+        } else if !pane.chat.bridge.as_ref().is_some_and(|bridge| bridge.worker_available()
+            && bridge.session_id().as_deref() == Some(pane.chat.worker_hub.session.as_str()))
+            || agent.is_none()
+        {
+            Some("Draft only")
+        } else if let Some(agent) = agent && !agent.can_message {
+            Some("This worker is read-only.")
+        } else if let Some(agent) = agent
+            && *composer.generation.get_or_init(|| agent.generation) != agent.generation
+        {
+            Some("Worker replaced. Copy your draft and reopen the tab to send.")
+        } else {
+            None
+        };
+        let (input, _) = composer.editor.get_or_init(|| {
+            let input = cx.new(|cx| InputState::new(window, cx)
+                .placeholder("Message this subagent").auto_grow(1, 8).max_bytes(65536));
+            let draft = composer.restored.take();
+            if !draft.is_empty() {
+                input.update(cx, |state, cx| state.set_value(draft, window, cx));
             }
-            let submit = input.clone();
-            let label = match agent.worker.status.as_str() {
-                _ if view.sending.is_some() => "Sending…",
-                "running" => "Steer",
-                "parked" => "Revive & send",
-                _ => "Send",
-            };
-            footer = footer.child(div().flex().items_center().gap(px(6.))
-                .child(div().flex_1().min_w_0().child(Input::new(input).small()))
-                .child(Button::new(("subagent-send", pane_id)).small().primary().label(label)
-                    .debug_selector(|| "subagent-send".into())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.send_worker_message(pane_id, &submit, window, cx);
-                    }))));
+            let subscription = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change)
+                    && let Some(pane) = this.pane_mut(pane_id)
+                    && let Some(tab) = pane.chat.worker_tabs.iter_mut().find(|tab| tab.key == key)
+                {
+                    tab.composer.revision += 1;
+                    pane.chat.notify_worker_view(cx);
+                    this.schedule_workspace_save(cx);
+                }
+            });
+            (input, subscription)
+        });
+        if tab.focus_pending.replace(false) {
+            let focus = input.read(cx).focus_handle().clone();
+            window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
-        if let Some(delivery) = &view.delivery {
+        let label = match worker.status.as_str() {
+            _ if composer.sending.is_some() => "Sending…",
+            "running" => "Steer",
+            "parked" => "Revive & send",
+            _ => "Send",
+        };
+        let enabled = reason.is_none() && composer.sending.is_none()
+            && input.read(cx).text().chars().any(|ch| !ch.is_whitespace());
+        let target = ComposerTarget::Worker { pane: pane_id, key };
+        let editor = target.editor(input, true, None, cx)
+            .key_context("WorkerComposer")
+            .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation());
+        let error = pane.chat.worker_hub_error.as_ref();
+        let info = div().id(("worker-connection", key)).flex_1().min_w_0().truncate()
+            .when_some(error, |info, error| {
+                let error = error.clone();
+                info.text_color(tokens.block_failure)
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(error.clone()).build(window, cx))
+            })
+            .children(reason.map(SharedString::from).or_else(|| agent.and_then(|a| a.model.clone()).map(SharedString::from)));
+        footer = footer.child(target.frame(true, tokens)
+            .child(ComposerTarget::prompt(editor.into_any_element(), true))
+            .child(ComposerTarget::toolbar(true).pl(px(5.)).text_size(px(12.)).text_color(tokens.text_secondary)
+                .child(info)
+                .when(error.is_some() && pane.chat.bridge.is_none(), |bar| {
+                    use gpui_component::button::ButtonVariants as _;
+                    bar.child(Button::new(("worker-retry", key)).small().ghost().label("Retry")
+                        .debug_selector(|| "worker-retry".into())
+                        .on_click(cx.listener(move |this, _, _, cx| this.resume_worker_hub(pane_id, cx))))
+                })
+                .when(reason.is_none(), |bar| bar.child(label))
+                .child(target.send_button(enabled, label, tokens, cx))));
+        if let Some(delivery) = &composer.delivery {
             footer = footer.child(match delivery {
                 Ok(note) => div().text_color(tokens.text_muted).child(note.clone()),
                 Err(error) => div().text_color(tokens.block_failure).child(error.clone()),
@@ -923,13 +879,15 @@ impl AppState {
     ) -> Div {
         use gpui_component::button::ButtonVariants as _;
         let pane_id = pane.id;
-        let mut controls = div().flex().flex_wrap().items_center().gap(px(6.0));
+        let mut controls = div().flex().flex_wrap().justify_end().items_center().gap(px(6.0));
         if !view.messages.is_empty() && Self::worker_result(view, row).is_some() {
             controls = controls.child(
                 Button::new(("subagent-result-toggle", pane_id))
                     .debug_selector(|| "subagent-result-toggle".into())
                     .small()
-                    .ghost()
+                    .outline()
+                    .rounded(px(14.))
+                    .px(px(12.))
                     .label(if view.show_result { "Transcript" } else { "Result" })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(pane) = this.pane_mut(pane_id)
@@ -973,7 +931,6 @@ impl AppState {
         pane_id: usize,
         index: usize,
         id: &str,
-        in_right_panel: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(pane) = self.pane_mut(pane_id) else {
@@ -996,10 +953,21 @@ impl AppState {
         let path = row.worker.transcript.clone().filter(|path| {
             path.starts_with(&shob_session_root) || path.starts_with(&legacy_session_root)
         });
+        if !pane.chat.worker_tabs.iter().any(|tab| tab.index == index && tab.id == id) {
+            let title = row.worker.display_title().into();
+            let key = pane.chat.next_worker_key;
+            pane.chat.next_worker_key += 1;
+            pane.chat.worker_tabs.push(WorkerTab {
+                key, index, id: id.to_owned(), avatar, title,
+                composer: WorkerComposer::default(), focus_pending: Default::default(),
+            });
+        }
+        pane.chat.worker_selected = true;
+        pane.chat.info_open_compact = false;
         let tool = pane.chat.visible_messages().get(index).and_then(|message| message.tool.as_ref());
         if tool.is_some_and(|tool| tool.acp_child.is_some()) {
             pane.chat.park_worker_view();
-            let mut view = WorkerView::new(index, id.to_owned(), in_right_panel, None);
+            let mut view = WorkerView::new(index, id.to_owned(), None);
             view.avatar = avatar;
             pane.chat.worker_view = Some(view);
             pane.chat.sync_worker_preview();
@@ -1080,7 +1048,6 @@ impl AppState {
                                     .as_mut()
                                     .filter(|view| view.id == load_id && view.index == index && (!running || !view.live_events))
                             {
-                                let in_right_panel = view.in_right_panel;
                                 if saved_result.is_some() {
                                     view.saved_result = saved_result;
                                 }
@@ -1089,9 +1056,6 @@ impl AppState {
                                 }
                                 pane.chat.sync_worker_preview();
                                 pane.chat.notify_worker_view(cx);
-                                if !in_right_panel {
-                                    cx.notify();
-                                }
                             }
                         })
                         .is_err()
@@ -1108,7 +1072,7 @@ impl AppState {
                     .await;
             }
         });
-        let mut view = WorkerView::new(index, id, in_right_panel, Some(load));
+        let mut view = WorkerView::new(index, id, Some(load));
         view.accepts_events = accepts_events;
         if let Some(stream) = stream {
             view.live_events = true;
@@ -1121,132 +1085,103 @@ impl AppState {
         true
     }
 
-    fn restore_worker_view(
-        &mut self,
-        pane_id: usize,
-        index: usize,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let in_right_panel = self.worker_uses_panel(pane_id, index);
-        if self.attach_worker_view(pane_id, index, id, in_right_panel, cx)
-            && let Some(pane) = self.pane_ref(pane_id)
-        {
-            pane.chat.notify_worker_view(cx);
-        }
-    }
-
-    fn worker_uses_panel(&self, pane_id: usize, index: usize) -> bool {
-        index == usize::MAX || self.pane_uses_agent_layout(pane_id)
-            || self.pane_ref(pane_id).and_then(|pane| pane.chat.visible_messages().get(index))
-                .and_then(|message| message.tool.as_ref()).is_some_and(|tool| tool.acp_child.is_some())
-    }
-
-    fn open_worker_view(
-        &mut self,
-        pane_id: usize,
-        index: usize,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let in_right_panel = self.worker_uses_panel(pane_id, index);
-        if !self.attach_worker_view(pane_id, index, id, in_right_panel, cx) {
+    fn restore_worker_tabs(&mut self, pane_id: usize, saved: workspace_state::SavedWorkerView, cx: &mut Context<Self>) {
+        if saved.tabs.is_empty() {
+            if let (Some(index), Some(id)) = (saved.worker_index, saved.worker_id) {
+                self.attach_worker_view(pane_id, index, &id, cx);
+            }
             return;
         }
-        if in_right_panel {
-            self.show_subagents_tab(pane_id, window, cx);
-        } else {
-            if let Some(pane) = self.pane_ref(pane_id) {
-                pane.chat.notify_worker_view(cx);
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        let rows = subagent_chat::rows(&pane.chat.messages);
+        let mut selected = None;
+        for tab in saved.tabs.into_iter().take(WorkerStream::MAX_WORKERS) {
+            let Some(row) = rows.iter().find(|row| row.index == tab.index && row.worker.id == tab.id) else { continue };
+            if tab.key >= usize::MAX - WorkerStream::MAX_WORKERS || pane.chat.worker_tabs.iter().any(|old| {
+                old.key == tab.key || old.index == tab.index && old.id == tab.id
+            }) { continue; }
+            if saved.selected_tab == Some(tab.key) {
+                selected = Some((tab.index, tab.id.clone()));
             }
-            cx.notify();
+            pane.chat.next_worker_key = pane.chat.next_worker_key.max(tab.key + 1);
+            pane.chat.worker_tabs.push(WorkerTab {
+                key: tab.key, index: tab.index, id: tab.id, avatar: row.avatar,
+                title: row.worker.display_title().into(),
+                composer: WorkerComposer::from_draft(tab.draft), focus_pending: Default::default(),
+            });
+        }
+        if let Some((index, id)) = selected {
+            self.attach_worker_view(pane_id, index, &id, cx);
         }
     }
 
-    fn show_subagents_tab(
-        &mut self,
-        pane_id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use crate::workspace_state::ToolPanelTab;
-
-        let mut tabs = self.ordered_tool_panel_tabs(pane_id);
-        if !tabs.contains(&ToolPanelTab::Subagents) {
-            tabs.push(ToolPanelTab::Subagents);
+    fn open_worker_view(&mut self, pane_id: usize, index: usize, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.pane_ref(pane_id) else { return };
+        if let Some(tab) = pane.chat.worker_tabs.iter().find(|tab| tab.index == index && tab.id == id) {
+            self.select_worker_tab(pane_id, tab.key, cx);
+            return;
         }
-        let position = tabs.iter().position(|tab| *tab == ToolPanelTab::Subagents);
-        if let Some(pane) = self.pane_mut(pane_id).filter(|pane| pane.chat.active) {
-            pane.tool_panel_order = tabs;
-            pane.subagents_tab_open = true;
-            pane.subagents_tab_selected = true;
-            pane.context_tab_selected = false;
-            Self::set_plan_tab_selected(pane, false, cx);
-            pane.tool_panel_hidden = false;
-            pane.tool_panel_chooser = None;
-            if let Some(position) = position {
-                pane.tool_panel_scroll
-                    .get_or_insert_with(gpui::ScrollHandle::new)
-                    .scroll_to_item(position);
-            }
-            pane.chat.notify_worker_view(cx);
-            self.focus_pane(pane_id, window, cx);
-            self.schedule_workspace_save(cx);
-            cx.notify();
+        if pane.chat.worker_tabs.len() >= WorkerStream::MAX_WORKERS {
+            window.push_notification(Notification::new().message("Close a subagent tab before opening another."), cx);
+            return;
+        }
+        if self.attach_worker_view(pane_id, index, id, cx) {
+            self.activate_worker_tab(pane_id, cx);
         }
     }
 
-    fn close_subagents_tab(
-        &mut self,
-        pane_id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        enum Fallback {
-            Pane(usize),
-            Context,
-            Plan,
+    fn select_worker_tab(&mut self, pane_id: usize, key: usize, cx: &mut Context<Self>) {
+        let Some(pane) = self.pane_ref(pane_id) else { return };
+        let Some(tab) = pane.chat.worker_tabs.iter().find(|tab| tab.key == key) else { return };
+        if !pane.chat.worker_view.as_ref().is_some_and(|view| view.index == tab.index && view.id == tab.id)
+            && !self.attach_worker_view(pane_id, tab.index, &tab.id.clone(), cx)
+        {
+            return;
         }
-        let fallback = self.pane_ref(pane_id).and_then(|pane| {
-            if !pane.subagents_tab_selected {
-                return None;
-            }
-            if let Some(id) = self.selected_tool_panel(pane).map(|panel| panel.id) {
-                Some(Fallback::Pane(id))
-            } else if pane.context_tab_open {
-                Some(Fallback::Context)
-            } else if pane.chat.plan_tab.is_some() {
-                Some(Fallback::Plan)
-            } else {
-                None
-            }
-        });
-        if let Some(pane) = self.pane_mut(pane_id) {
-            pane.tool_panel_order
-                .retain(|tab| *tab != crate::workspace_state::ToolPanelTab::Subagents);
-            pane.subagents_tab_open = false;
-            pane.subagents_tab_selected = false;
+        self.activate_worker_tab(pane_id, cx);
+    }
+
+    fn activate_worker_tab(&mut self, pane_id: usize, cx: &mut Context<Self>) {
+        let order = self.ordered_tool_panel_tabs(pane_id);
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        pane.chat.worker_selected = true;
+        let Some(key) = pane.chat.selected_worker_key() else { return };
+        Self::set_plan_tab_selected(pane, false, cx);
+        pane.context_tab_selected = false;
+        pane.tool_panel_chooser = None;
+        pane.tool_panel_hidden = false;
+        pane.tool_panel_order = order;
+        if let Some(position) = pane.tool_panel_order.iter().position(|tab| *tab == workspace_state::ToolPanelTab::Worker(key)) {
+            pane.tool_panel_scroll.get_or_insert_with(gpui::ScrollHandle::new).scroll_to_item(position);
+        }
+        if let Some(tab) = pane.chat.worker_tabs.iter().find(|tab| tab.key == key) {
+            tab.focus_pending.set(true);
+        }
+        pane.chat.notify_worker_view(cx);
+        self.focused_pane_id = Some(pane_id);
+        self.reveal_tool_panel_chat(pane_id, cx);
+        self.schedule_workspace_save(cx);
+        cx.notify();
+    }
+
+    fn close_worker_tab(&mut self, pane_id: usize, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        use workspace_state::ToolPanelTab;
+        let Some(pane) = self.pane_mut(pane_id) else { return };
+        let Some(index) = pane.chat.worker_tabs.iter().position(|tab| tab.key == key) else { return };
+        let tab = pane.chat.worker_tabs.remove(index);
+        pane.tool_panel_order.retain(|item| *item != ToolPanelTab::Worker(key));
+        if pane.chat.worker_view.as_ref().is_some_and(|view| view.index == tab.index && view.id == tab.id) {
             pane.chat.park_worker_view();
-        }
-        match fallback {
-            Some(Fallback::Pane(id)) => self.select_tool_panel_tab(pane_id, id, window, cx),
-            Some(Fallback::Context) => self.show_context_tab(pane_id, window, cx),
-            Some(Fallback::Plan) => self.select_plan_tab(pane_id, window, cx),
-            None => {
-                self.schedule_workspace_save(cx);
-                cx.notify();
+            if std::mem::take(&mut pane.chat.worker_selected) {
+                if let Some(next) = pane.chat.worker_tabs.get(index).or_else(|| pane.chat.worker_tabs.last()).map(|tab| tab.key) {
+                    self.select_worker_tab(pane_id, next, cx);
+                } else if !self.select_remaining_tool_panel(pane_id, window, cx) {
+                    self.focus_pane_input(pane_id, window, cx);
+                }
             }
         }
-    }
-
-    fn back_to_subagents_list(&mut self, pane_id: usize, cx: &mut Context<Self>) {
-        if let Some(pane) = self.pane_mut(pane_id) {
-            pane.chat.park_worker_view();
-            pane.chat.notify_worker_view(cx);
-            self.schedule_workspace_save(cx);
-            cx.notify();
-        }
+        self.schedule_workspace_save(cx);
+        cx.notify();
     }
 
     fn sync_worker_messages(view: &mut WorkerView, from: usize, mut messages: Vec<Arc<ChatMessage>>) {
@@ -1353,7 +1288,14 @@ impl AppState {
                 cx,
             );
         }
-        let content = if let Some(report) = report {
+        let review = report.and_then(|_| {
+            let cache = pane.chat.row_cache.borrow();
+            cache.workers.iter().find(|worker| worker.index == row.index && worker.id == row.worker.id)
+                .and_then(|worker| worker.review.clone())
+        });
+        let content = if let Some(review) = review {
+            review.render(pane_id, &row.worker.id, tokens, &UiHost::new(cx.weak_entity())).into_any_element()
+        } else if let Some(report) = report {
             let markdown = gpui_component::text::AgentMarkdownContext {
                 pane_id,
                 base: Arc::from(self.agent_working_directory_ref(pane)),
@@ -1388,317 +1330,6 @@ impl AppState {
             .into_any_element()
     }
 
-    fn render_subagents_surface(
-        &self,
-        pane: &TerminalPane,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut view = pane.chat.worker_panel_view.borrow_mut();
-        let view = view.get_or_insert_with(|| {
-            let app = cx.weak_entity();
-            let pane_id = pane.id;
-            cx.new(|_| SubagentPanelView { app, pane_id })
-        });
-        let focus = pane
-            .chat
-            .worker_panel_focus
-            .get_or_init(|| cx.focus_handle().tab_stop(true));
-        let pane_id = pane.id;
-        let panel = view.entity_id();
-        div()
-            .id(("tool-panel-subagents", pane_id))
-            .debug_selector(|| "tool-panel-subagents".into())
-            .size_full()
-            .track_focus(focus)
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.modifiers.modified() {
-                    return;
-                }
-                let Some(list) = this
-                    .pane_ref(pane_id)
-                    .and_then(|pane| pane.chat.worker_view.as_ref())
-                    .map(|worker| &worker.list_state)
-                else {
-                    return;
-                };
-                match event.keystroke.key.as_str() {
-                    "home" => list.scroll_to(gpui::ListOffset::default()),
-                    "end" => list.follow_tail(),
-                    "pageup" => {
-                        list.scroll_by(-list.viewport_bounds().size.height);
-                    }
-                    "pagedown" => {
-                        list.scroll_by(list.viewport_bounds().size.height);
-                    }
-                    _ => return,
-                }
-                cx.stop_propagation();
-                App::notify(cx, panel);
-            }))
-            .child(view.clone())
-            .into_any_element()
-    }
-
-    fn render_subagents_panel_body(
-        &self,
-        pane: &TerminalPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pane_id = pane.id;
-        let tokens = self.tokens(cx);
-        Self::watch_worker_hub(pane, cx);
-        let hub = &pane.chat.worker_hub;
-        let visible = pane.chat.visible_messages();
-        let live = pane.chat.worker_view.as_ref().and_then(|view| view.live_row(visible));
-        let mut rows = if live.is_none() { subagent_chat::rows(visible) } else { Vec::new() };
-        if live.is_none() {
-            hub.supplement(&mut rows);
-        }
-        if let Some(view) = &pane.chat.worker_view
-            && let Some(row) = live.as_ref().or_else(|| rows.iter()
-                .find(|row| row.index == view.index && row.worker.id == view.id))
-        {
-            let worker = row.worker;
-            let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
-            let status = hub.lookup(worker).map_or_else(|| worker.status_label(), |a| a.worker.status_label());
-            let status_color = match status {
-                "Completed" => tokens.block_success,
-                "Failed" | "Cancelled" | "Interrupted" => tokens.block_failure,
-                _ => tokens.text_muted,
-            };
-            let back = div()
-                .id(("subagent-back", pane_id))
-                .debug_selector(|| "subagent-back".to_string())
-                .size(px(26.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .cursor(CursorStyle::PointingHand)
-                .hover(move |style| style.bg(tokens.sidebar_item_hover))
-                .tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("All subagents").build(window, cx)
-                })
-                .child(
-                    svg()
-                        .path("icons/arrow-left.svg")
-                        .size(px(14.0))
-                        .text_color(tokens.text_secondary),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.back_to_subagents_list(pane_id, cx);
-                }));
-            let body = self.render_worker_transcript_body(pane, view, row, window, cx);
-            return div()
-                .size_full()
-                .bg(tokens.chat().background)
-                .font_family(cx.theme().font_family.clone())
-                .text_color(tokens.chat().foreground)
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(12.0))
-                        .py(px(10.0))
-                        .border_b_1()
-                        .border_color(tokens.chat().border)
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(back)
-                                .child(Self::worker_avatar(row.avatar, 15., tokens.is_dark))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(13.0))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(tokens.text_primary)
-                                        .child(worker.display_title()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(12.0))
-                                        .text_color(status_color)
-                                        .child(status),
-                                ),
-                        )
-                        .child(Self::worker_controls(pane, view, row, tokens, cx))
-                        .children(live_preview.or(terminal_notice).map(|text| {
-                            div()
-                                .id(("subagent-progress", pane_id))
-                                .debug_selector(|| "subagent-progress".to_string())
-                                .pl(px(34.0))
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.0))
-                                .text_color(tokens.text_secondary)
-                                .child(text)
-                        })),
-                )
-                .child(div().flex_1().min_h_0().w_full().child(body))
-                .children(Self::worker_composer(pane, view, row, tokens, window, cx))
-                .into_any_element();
-        }
-
-        let host = UiHost::new(cx.weak_entity());
-        if rows.is_empty() && hub.advisors.is_empty() {
-            return div()
-                .id(("subagent-panel-list", pane_id))
-                .debug_selector(|| "subagent-panel-list".into())
-                .size_full()
-                .bg(tokens.chat().background)
-                .font_family(cx.theme().font_family.clone())
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .px(px(24.0))
-                .text_center()
-                .child(
-                    svg()
-                        .path("icons/bot.svg")
-                        .size(px(22.0))
-                        .text_color(tokens.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(tokens.text_primary)
-                        .child("No subagents in this conversation yet."),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(tokens.text_muted)
-                        .child("Click any subagent run in the chat to inspect it here."),
-                )
-                .children(Self::worker_reconnect(pane, cx))
-                .children(pane.chat.worker_hub_error.clone())
-                .into_any_element();
-        }
-
-        use subagent_chat::HubFilter;
-        use gpui_component::button::ButtonVariants as _;
-        let count = rows.len();
-        let filter = pane.chat.worker_filter;
-        let show_advisors = matches!(filter, HubFilter::All | HubFilter::Advisors);
-        let (search, _) = pane.chat.worker_search.get_or_init(|| {
-            let input = cx.new(|cx| InputState::new(window, cx)
-                .placeholder("Search agents or models").max_bytes(256));
-            let events = cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) && let Some(pane) = this.pane_mut(pane_id) {
-                    pane.chat.notify_worker_view(cx);
-                }
-            });
-            (input, events)
-        });
-        let query = search.read(cx).value().trim().to_lowercase();
-        let matches = |s: &str| query.is_empty() || s.to_lowercase().contains(&query);
-        rows.retain(|row| {
-            let agent = hub.lookup(row.worker);
-            filter.includes(row.worker, agent) && (matches(&row.worker.title)
-                || matches(&row.worker.id)
-                || agent.and_then(|a| a.model.as_deref()).is_some_and(matches))
-        });
-        let advisors = hub.advisors.iter().filter(|s| show_advisors && matches(s));
-        let advisor_count = advisors.clone().count();
-        let tree = subagent_chat::tree(&rows);
-        let mut snapshots = Self::worker_row_snapshots(&rows);
-        for (snapshot, row) in snapshots.iter_mut().zip(&rows) {
-            if let Some(agent) = hub.lookup(row.worker) {
-                snapshot.status = worker_status_label(agent.worker.status_label());
-                snapshot.inline_label = format!("{} {}", snapshot.title, snapshot.status).into();
-                if let Some(detail) = &agent.worker.activity {
-                    snapshot.detail = Some(detail.clone().into());
-                }
-            }
-        }
-        let mut filters = div().flex().flex_wrap().gap(px(4.));
-        for (key, label) in [
-            (HubFilter::All, "All"),
-            (HubFilter::Running, "Active"),
-            (HubFilter::Parked, "Parked"),
-            (HubFilter::Failed, "Issues"),
-            (HubFilter::Advisors, "Advisors"),
-        ] {
-            filters = filters.child(Button::new((label, pane_id)).small().compact()
-                .when(filter != key, |button| button.ghost())
-                .when(filter == key, |button| button.primary())
-                .label(label)
-                .debug_selector(move || format!("subagent-filter-{label}"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(pane) = this.pane_mut(pane_id) {
-                        pane.chat.worker_filter = key;
-                        pane.chat.notify_worker_view(cx);
-                    }
-                })));
-        }
-        div()
-            .id(("subagent-panel-list", pane_id))
-            .debug_selector(|| "subagent-panel-list".into())
-            .size_full()
-            .bg(tokens.chat().background)
-            .font_family(cx.theme().font_family.clone())
-            .overflow_y_scrollbar()
-            .flex()
-            .justify_center()
-            .child(
-                agent_appearance::column(cx)
-                    .py(px(16.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .pb(px(4.0))
-                            .text_size(px(12.0))
-                            .text_color(tokens.text_muted)
-                            .child(format!("Agent Hub · {} of {}{}", snapshots.len() + advisor_count,
-                                count + hub.advisors.len(), hub.spend.as_deref().unwrap_or_default())),
-                    )
-                    .children(Self::worker_reconnect(pane, cx))
-                    .children(pane.chat.worker_hub_error.clone())
-                    .child(Input::new(search).small())
-                    .child(filters)
-                    .children(advisors.map(|detail| {
-                        div().text_size(px(12.)).text_color(tokens.text_secondary).child(detail.clone())
-                    }))
-                    .when(snapshots.is_empty() && advisor_count == 0, |column| column.child(
-                        div().text_size(px(12.)).text_color(tokens.text_muted)
-                            .child("No agents match this filter.")
-                    ))
-                    .children(tree.into_iter().map(|(slot, depth)| {
-                        let row = &snapshots[slot];
-                        Self::render_worker_row_card(
-                            "subagent-panel",
-                            "subagent-panel-row",
-                            pane_id,
-                            row,
-                            depth,
-                            tokens,
-                            &host,
-                        )
-                    })),
-            )
-            .into_any_element()
-    }
-
     fn render_worker_view(
         &self,
         pane: &TerminalPane,
@@ -1709,38 +1340,10 @@ impl AppState {
     ) -> AnyElement {
         let pane_id = pane.id;
         let tokens = self.tokens(cx);
-        Self::watch_worker_hub(pane, cx);
         let worker = row.worker;
         let (live_preview, terminal_notice) = Self::worker_preview_notice(pane, row);
-        let back = div()
-            .id(("subagent-back", pane_id))
-            .debug_selector(|| "subagent-back".to_string())
-            .ml(px(-8.0))
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
-            .cursor(CursorStyle::PointingHand)
-            .hover(move |style| style.bg(tokens.sidebar_item_hover))
-            .text_size(px(12.0))
-            .text_color(tokens.text_secondary)
-            .child(
-                svg()
-                    .path("icons/arrow-left.svg")
-                    .size(px(13.0))
-                    .text_color(tokens.text_secondary),
-            )
-            .child("Back to parent chat")
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(pane) = this.pane_mut(pane_id) {
-                    pane.chat.park_worker_view();
-                    pane.chat.notify_content(cx);
-                    this.focus_pane_input(pane_id, window, cx);
-                }
-            }));
-
+        let status = pane.chat.worker_hub.lookup(worker)
+            .map_or_else(|| worker.status_label(), |agent| agent.worker.status_label());
         let body = self.render_worker_transcript_body(pane, view, row, window, cx);
 
         div()
@@ -1753,53 +1356,26 @@ impl AppState {
             .child(
                 div().w_full().flex().justify_center().child(
                     agent_appearance::column(cx)
-                        .pt(px(12.0))
-                        .pb(px(12.0))
+                        .py(px(10.))
                         .border_b_1()
                         .border_color(tokens.chat().border)
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .child(back)
+                        .flex().items_center().gap(px(10.))
+                        .child(Self::worker_avatar(row.avatar, 22., tokens.is_dark))
                         .child(
-                            div()
-                                .w_full()
-                                .mt(px(8.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(Self::worker_avatar(row.avatar, 20., tokens.is_dark))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .child(
-                                            agent_appearance::content(div(), cx)
-                                                .truncate()
-                                                .text_color(tokens.text_primary)
-                                                .child(worker.display_title()),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(12.0))
-                                                .text_color(tokens.text_muted)
-                                                .child(format!(
-                                                    "Subagent · {}",
-                                                    pane.chat.worker_hub.lookup(worker)
-                                                        .map_or_else(|| worker.status_label(), |a| a.worker.status_label())
-                                                )),
-                                        )
-                                        .children(live_preview.or(terminal_notice).map(|text| {
-                                            div()
-                                                .id(("subagent-progress", pane_id))
-                                                .debug_selector(|| "subagent-progress".to_string())
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(px(12.0))
-                                                .text_color(tokens.text_secondary)
-                                                .child(text)
-                                        })),
-                                ),
+                            div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
+                                .child(agent_appearance::content(div(), cx)
+                                    .truncate().font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(tokens.text_primary)
+                                    .child(worker.display_title()))
+                                .child(div().flex().items_center().gap(px(6.)).min_w_0()
+                                    .text_size(px(12.)).text_color(tokens.text_muted)
+                                    .child(div().flex_shrink_0().child(status))
+                                    .when_some(live_preview.or(terminal_notice), |line, text| {
+                                        line.child("·").child(div()
+                                            .id(("subagent-progress", pane_id))
+                                            .debug_selector(|| "subagent-progress".into())
+                                            .min_w_0().truncate().child(text))
+                                    })),
                         )
                         .child(Self::worker_controls(pane, view, row, tokens, cx)),
                 ),
@@ -1817,6 +1393,63 @@ impl AppState {
     ) -> AnyElement {
         pane.chat.view_visible.set(true);
         self.mounted_chat_panes.borrow_mut().push(pane.id);
+        self.render_parent_chat(pane, cx)
+    }
+
+    fn render_worker_panel(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> AnyElement {
+        let Some(worker) = pane.chat.worker_view.as_ref() else {
+            return div().into_any_element();
+        };
+        let pane_id = pane.id;
+        if pane.chat.worker_hub_error.is_none() && self.can_resume_worker_hub(pane) {
+            let app = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |this, cx| this.resume_worker_hub(pane_id, cx));
+            });
+        } else {
+            Self::watch_worker_hub(pane, cx);
+        }
+        let panel = pane.chat.worker_panel.get_or_init(|| {
+            let app = cx.weak_entity();
+            cx.new(|cx| WorkerPanel { app, pane_id, focus: cx.focus_handle().tab_stop(true) })
+        });
+        div()
+            .id(("subagent-panel", pane_id))
+            .debug_selector(|| "subagent-panel".into())
+            .size_full()
+            .overflow_hidden()
+            .track_focus(&panel.read(cx).focus)
+            .aria_label("Subagent details")
+            .on_key_down(Self::transcript_scroll_keys(worker.list_state.clone(), panel.entity_id()))
+            .child(panel.clone().cached(StyleRefinement::default().size_full()))
+            .into_any_element()
+    }
+
+    fn transcript_scroll_keys(
+        list: TranscriptListState,
+        transcript: gpui::EntityId,
+    ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) {
+        move |event, _, cx| {
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            match event.keystroke.key.as_str() {
+                "home" => list.scroll_to(gpui::ListOffset::default()),
+                "end" => list.follow_tail(),
+                "pageup" => {
+                    list.scroll_by(-list.viewport_bounds().size.height);
+                }
+                "pagedown" => {
+                    list.scroll_by(list.viewport_bounds().size.height);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify(transcript);
+        }
+    }
+
+    fn render_parent_chat(&self, pane: &TerminalPane, cx: &mut Context<Self>) -> AnyElement {
         let mut view = pane.chat.view.borrow_mut();
         let view = view.get_or_insert_with(|| {
             let app = cx.weak_entity();
@@ -1840,35 +1473,10 @@ impl AppState {
             .size_full()
             .track_focus(focus)
             .aria_label("Agent transcript")
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.modifiers.modified() {
-                    return;
-                }
-                let Some(pane) = this.pane_ref(pane_id) else {
-                    return;
-                };
-                let list = if pane.chat.has_inline_worker() {
-                    pane.chat
-                        .worker_view
-                        .as_ref()
-                        .map_or(&pane.chat.list_state, |worker| &worker.list_state)
-                } else {
-                    &pane.chat.list_state
-                };
-                match event.keystroke.key.as_str() {
-                    "home" => list.scroll_to(gpui::ListOffset::default()),
-                    "end" => list.follow_tail(),
-                    "pageup" => {
-                        list.scroll_by(-list.viewport_bounds().size.height);
-                    }
-                    "pagedown" => {
-                        list.scroll_by(list.viewport_bounds().size.height);
-                    }
-                    _ => return,
-                }
-                cx.stop_propagation();
-                App::notify(cx, transcript);
+            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                this.worker_tree_shortcut(pane_id, event, cx);
             }))
+            .on_key_down(Self::transcript_scroll_keys(pane.chat.list_state.clone(), transcript))
             .child(view.clone().cached(StyleRefinement::default().size_full()))
             .into_any_element();
         if !pane.chat.editing_files() {
