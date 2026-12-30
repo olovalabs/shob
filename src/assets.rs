@@ -1,8 +1,8 @@
 use gpui::{App, px};
 use rust_embed::RustEmbed;
 
-pub const SANS_FONT: &str = "IBM Plex Sans";
-pub const MONO_FONT: &str = "Lilex";
+pub const SANS_FONT: &str = "Inter";
+pub const MONO_FONT: &str = "OpenMono";
 
 #[derive(RustEmbed)]
 #[folder = "assets/"]
@@ -144,7 +144,6 @@ mod tests {
         assert!(assets.load("icons/clock.svg").unwrap().is_some());
         assert!(assets.load("icons/archive.svg").unwrap().is_some());
         assert!(assets.load("icons/help.svg").unwrap().is_some());
-        assert!(assets.load("shob-wordmark.png").unwrap().is_some());
         assert!(assets.load("logo/shob.png").unwrap().is_some());
         let icon = image::load_from_memory(crate::APP_ICON_PNG)
             .unwrap()

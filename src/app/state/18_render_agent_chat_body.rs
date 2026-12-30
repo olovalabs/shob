@@ -120,7 +120,7 @@ impl AppState {
     }
 
     fn render_agent_welcome(&self, pane_id: usize, cx: &App) -> gpui::Stateful<Div> {
-        let foreground = self.tokens(cx).chat().foreground;
+        let chat = self.tokens(cx).chat();
         let title = self.active_project().map_or_else(
             || "What should we work on?".to_owned(),
             |project| format!("What should we do in {}?", project.name),
@@ -137,17 +137,11 @@ impl AppState {
             .gap(px(14.0))
             .px(agent_appearance::GUTTER)
             .text_center()
-            .text_color(foreground)
+            .text_color(chat.foreground)
             .child(if let Some(bot) = self.bot_for_pane(pane_id) {
                 bot_avatar::avatar(bot.avatar, px(40.0)).into_any_element()
             } else {
-                svg()
-                    .path("shob-agent-wordmark.svg")
-                    .w_full()
-                    .max_w(px(300.0))
-                    .h(px(105.0))
-                    .text_color(foreground)
-                    .into_any_element()
+                shob_logo(chat.background, chat.foreground).into_any_element()
             })
             .child(
                 agent_appearance::content(div(), cx)

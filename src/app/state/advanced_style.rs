@@ -218,7 +218,7 @@ impl AppState {
     fn advanced_style(&self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         use FontChoice::*;
         use crate::appearance::Motion;
-        use settings::InterfaceFont::{Lilex, Plex, System};
+        use settings::InterfaceFont::{Inter, Lilex, OpenMono, Plex, System};
         const STYLES: &[(FontChoice, &str)] = &[
             (Regular, "Regular"),
             (Medium, "Medium"),
@@ -297,6 +297,8 @@ impl AppState {
                         p.content_font,
                         &[
                             (None, "Same as UI font"),
+                            (Some(Inter), "Inter"),
+                            (Some(OpenMono), "OpenMono"),
                             (Some(System), "System"),
                             (Some(Plex), "IBM Plex Sans"),
                             (Some(Lilex), "Lilex"),
@@ -321,6 +323,8 @@ impl AppState {
                         "code-font",
                         p.code_font,
                         &[
+                            (OpenMono, "OpenMono"),
+                            (Inter, "Inter"),
                             (System, "System"),
                             (Lilex, "Lilex"),
                             (Plex, "IBM Plex Sans"),

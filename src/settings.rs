@@ -262,6 +262,8 @@ pub enum WelcomeWallpaper {
 #[serde(rename_all = "snake_case")]
 pub enum InterfaceFont {
     #[default]
+    Inter,
+    OpenMono,
     System,
     Plex,
     Lilex,
@@ -270,9 +272,11 @@ pub enum InterfaceFont {
 impl InterfaceFont {
     pub fn family(self) -> &'static str {
         match self {
+            Self::Inter => crate::assets::SANS_FONT,
+            Self::OpenMono => crate::assets::MONO_FONT,
             Self::System => ".SystemUIFont",
-            Self::Plex => crate::assets::SANS_FONT,
-            Self::Lilex => crate::assets::MONO_FONT,
+            Self::Plex => "IBM Plex Sans",
+            Self::Lilex => "Lilex",
         }
     }
 }
@@ -940,7 +944,8 @@ mod tests {
         let mut restored = load_from(&path).unwrap();
         restored.activate_mode(false);
         assert_eq!(restored.appearance.ui_size, 20);
-        assert_eq!(restored.interface_font, InterfaceFont::System);
+        assert_eq!(restored.interface_font, InterfaceFont::Inter);
+        assert_eq!(restored.appearance.code_font, InterfaceFont::OpenMono);
         assert_eq!(restored.palette_scheme, PaletteScheme::Shob);
         assert!(restored.appearance.full_width);
         restored.activate_mode(true);

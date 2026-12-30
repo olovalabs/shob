@@ -1653,7 +1653,7 @@ fn chat_media_pairs_images_and_keeps_video_players_lazy() {
         s.set_chat_mode(pane, true, window, cx);
         let chat = &mut s.pane_mut(pane).unwrap().chat;
         push_chat_event(&mut chat.messages, agent_bridge::AgentEvent::Text(format!(
-            "![Workspace]({assets}assets/shob-wordmark.png)\n\n![Claude]({assets}assets/logos/claude.png)\n![Codex]({assets}assets/logos/codex.png)"
+            "![Workspace]({assets}assets/icons/shob.png)\n\n![Claude]({assets}assets/logos/claude.png)\n![Codex]({assets}assets/logos/codex.png)"
         )));
         chat.notify_content(cx);
     });

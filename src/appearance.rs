@@ -61,7 +61,7 @@ impl Default for Typography {
             content_style: Style::Regular,
             code_style: Style::Regular,
             content_font: None,
-            code_font: InterfaceFont::Lilex,
+            code_font: InterfaceFont::OpenMono,
         }
     }
 }

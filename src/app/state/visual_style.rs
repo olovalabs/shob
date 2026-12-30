@@ -466,6 +466,8 @@ impl AppState {
         let font_menu = style_trigger("style-font", font_label(font), None, tokens)
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, _| {
                 for f in [
+                    InterfaceFont::Inter,
+                    InterfaceFont::OpenMono,
                     InterfaceFont::System,
                     InterfaceFont::Plex,
                     InterfaceFont::Lilex,

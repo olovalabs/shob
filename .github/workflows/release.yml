@@ -510,7 +510,7 @@ jobs:
             dir="payload/usr/share/icons/hicolor/${size}x${size}/apps"
             mkdir -p "$dir"
             if ! convert -background none -resize "${size}x${size}" \
-                 assets/icons/shob.png "$dir/shob-brand-v3.png"; then
+                 assets/icons/shob.png "$dir/shob-brand-v4.png"; then
               echo "::error::could not resize the logo to ${size}px"
               exit 1
             fi
@@ -578,8 +578,8 @@ jobs:
           cp payload/usr/share/applications/shob.desktop rpmbuild/BUILD/shob.desktop
           for size in 16 24 32 48 64 128 256 512; do
             mkdir -p "rpmbuild/BUILD/icons/${size}x${size}"
-            cp "payload/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png" \
-               "rpmbuild/BUILD/icons/${size}x${size}/shob-brand-v3.png"
+            cp "payload/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v4.png" \
+               "rpmbuild/BUILD/icons/${size}x${size}/shob-brand-v4.png"
           done
 
           cp LICENSE-MIT rpmbuild/BUILD/LICENSE
@@ -612,8 +612,8 @@ jobs:
             echo "install -Dm644 LICENSE %{buildroot}/usr/share/licenses/%{name}/LICENSE"
             echo "install -Dm644 THIRD-PARTY-RUNTIME-LICENSE %{buildroot}/usr/share/licenses/%{name}/THIRD-PARTY-RUNTIME-LICENSE"
             for size in 16 24 32 48 64 128 256 512; do
-              echo "  install -Dm644 icons/${size}x${size}/shob-brand-v3.png \\"
-              echo "    %{buildroot}/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png"
+              echo "  install -Dm644 icons/${size}x${size}/shob-brand-v4.png \\"
+              echo "    %{buildroot}/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v4.png"
             done
             echo
             echo "%files"
@@ -622,7 +622,7 @@ jobs:
             echo "/usr/share/licenses/%{name}/LICENSE"
             echo "/usr/share/licenses/%{name}/THIRD-PARTY-RUNTIME-LICENSE"
             for size in 16 24 32 48 64 128 256 512; do
-              echo "/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png"
+              echo "/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v4.png"
             done
           } > rpmbuild/SPECS/shob.spec
           # No --buildroot: let rpmbuild manage its own, so %install and %files
@@ -646,8 +646,8 @@ jobs:
           cp payload/usr/share/applications/shob.desktop build-arch/shob.desktop
           for size in 16 24 32 48 64 128 256 512; do
             mkdir -p "build-arch/icons/${size}x${size}"
-            cp "payload/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v3.png" \
-               "build-arch/icons/${size}x${size}/shob-brand-v3.png"
+            cp "payload/usr/share/icons/hicolor/${size}x${size}/apps/shob-brand-v4.png" \
+               "build-arch/icons/${size}x${size}/shob-brand-v4.png"
           done
 
           # depends mirrors the Depends: in the .deb control file above.
@@ -674,8 +674,8 @@ jobs:
             install -Dm644 "\$startdir/shob.desktop" \\
               "\$pkgdir/usr/share/applications/shob.desktop"
             for size in 16 24 32 48 64 128 256 512; do
-              install -Dm644 "\$startdir/icons/\${size}x\${size}/shob-brand-v3.png" \\
-                "\$pkgdir/usr/share/icons/hicolor/\${size}x\${size}/apps/shob-brand-v3.png"
+              install -Dm644 "\$startdir/icons/\${size}x\${size}/shob-brand-v4.png" \\
+                "\$pkgdir/usr/share/icons/hicolor/\${size}x\${size}/apps/shob-brand-v4.png"
             done
           }
           EOF
@@ -722,15 +722,15 @@ jobs:
           # the AppDir root, so ship it in both places.
           install -m644 payload/usr/share/applications/shob.desktop \
             "$APPDIR/shob.desktop"
-          install -m644 payload/usr/share/icons/hicolor/256x256/apps/shob-brand-v3.png \
-            "$APPDIR/usr/share/icons/hicolor/256x256/apps/shob-brand-v3.png"
+          install -m644 payload/usr/share/icons/hicolor/256x256/apps/shob-brand-v4.png \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps/shob-brand-v4.png"
           # .DirIcon is a symlink, not a copy and not base64.
-          ln -sf usr/share/icons/hicolor/256x256/apps/shob-brand-v3.png "$APPDIR/.DirIcon"
+          ln -sf usr/share/icons/hicolor/256x256/apps/shob-brand-v4.png "$APPDIR/.DirIcon"
           # appimagetool resolves the desktop file's `Icon=` relative to the
           # AppDir root and aborts if it finds nothing there, so the 256px icon
           # goes in the root as well.
-          install -m644 payload/usr/share/icons/hicolor/256x256/apps/shob-brand-v3.png \
-            "$APPDIR/shob-brand-v3.png"
+          install -m644 payload/usr/share/icons/hicolor/256x256/apps/shob-brand-v4.png \
+            "$APPDIR/shob-brand-v4.png"
 
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh

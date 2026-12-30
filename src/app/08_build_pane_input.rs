@@ -143,7 +143,7 @@ fn ensure_linux_desktop_entry() {
     let _ = std::fs::create_dir_all(&apps_dir);
     let _ = std::fs::create_dir_all(&icons_512_dir);
 
-    let icon_path = icons_512_dir.join("shob-brand-v3.png");
+    let icon_path = icons_512_dir.join("shob-brand-v4.png");
     let needs_icon_update = match std::fs::read(&icon_path) {
         Ok(existing) => existing != APP_ICON_PNG,
         Err(_) => true,
@@ -152,10 +152,10 @@ fn ensure_linux_desktop_entry() {
         let _ = std::fs::write(&icon_path, APP_ICON_PNG);
         if let Ok(img) = image::load_from_memory_with_format(APP_ICON_PNG, image::ImageFormat::Png)
         {
-            for size in [256, 128, 64, 48, 32, 16] {
+            for size in [256, 128, 64, 48, 32, 24, 16] {
                 let size_dir = data_dir.join(format!("icons/hicolor/{size}x{size}/apps"));
                 let _ = std::fs::create_dir_all(&size_dir);
-                let target = size_dir.join("shob-brand-v3.png");
+                let target = size_dir.join("shob-brand-v4.png");
                 let resized = img.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
                 let _ = resized.save_with_format(&target, image::ImageFormat::Png);
             }
@@ -171,7 +171,7 @@ fn ensure_linux_desktop_entry() {
         Name=Shob\n\
         Comment=GPU-accelerated terminal\n\
         Exec={exe_str} gui\n\
-        Icon=shob-brand-v3\n\
+        Icon=shob-brand-v4\n\
         Terminal=false\n\
         Categories=System;TerminalEmulator;\n\
         StartupWMClass=shob\n"

@@ -166,7 +166,7 @@ impl AppState {
                 .items_center()
                 .justify_center()
                 .bg(tokens.window_bg)
-                .child(gpui::img("shob.png").w(px(96.0)).h(px(96.0)))
+                .child(shob_logo(tokens.window_bg, tokens.text_primary))
                 .into_any_element();
             return (splash, tokens.titlebar_bg);
         }
@@ -900,6 +900,16 @@ fn truncate_title(title: &SharedString) -> SharedString {
         Some((idx, _)) => SharedString::from(format!("{}...", &title.as_str()[..idx])),
         None => title.clone(),
     }
+}
+
+fn shob_logo(background: Hsla, foreground: Hsla) -> Div {
+    div()
+        .size(px(96.))
+        .flex_shrink_0()
+        .when(background.l > 0.5, |logo| {
+            logo.rounded_full().bg(foreground).p(px(8.))
+        })
+        .child(gpui::img("shob.png").size_full())
 }
 
 /// SVG icons follow the current theme; raster agent logos keep their own colors.

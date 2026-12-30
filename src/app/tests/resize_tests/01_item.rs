@@ -991,7 +991,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     }
     click(&mut cx, "style-font");
     click(&mut cx, "style-font-Lilex");
-    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), MONO_FONT);
+    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), settings::InterfaceFont::Lilex.family());
     click(&mut cx, "theme-option-dark");
     click(&mut cx, "style-accent");
     click(&mut cx, "style-accent-Pink");
@@ -1036,7 +1036,7 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
         assert!(prefs.full_width && !prefs.pointer_cursors && prefs.diff_markers);
         assert_eq!(prefs.content_size, 19);
         assert_eq!(prefs.code_style.weight(), gpui::FontWeight::BOLD);
-        assert_eq!(prefs.content_family(cx), assets::SANS_FONT);
+        assert_eq!(prefs.content_family(cx), settings::InterfaceFont::Plex.family());
     });
     click(&mut cx, "theme-option-dark");
     click(&mut cx, "separate-modes");
@@ -1045,12 +1045,17 @@ fn settings_navigation_isolates_pages_and_returns_to_workspace() {
     click(&mut cx, "theme-option-light");
     assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), settings::InterfaceFont::System.family());
     click(&mut cx, "theme-option-dark");
-    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), MONO_FONT);
+    assert_eq!(cx.update(|_, cx| cx.theme().font_family.clone()), settings::InterfaceFont::Lilex.family());
     screenshot(&mut cx, "advanced-dark.png");
     click(&mut cx, "custom-colors");
     click(&mut cx, "reset-appearance");
     click(&mut cx, "confirm-reset");
-    assert_eq!(cx.update(|_, cx| crate::appearance::current(cx)), Default::default());
+    cx.update(|_, cx| {
+        let prefs = crate::appearance::current(cx);
+        assert_eq!(prefs, Default::default());
+        assert_eq!(prefs.content_family(cx), "Inter");
+        assert_eq!(cx.theme().mono_font_family, "OpenMono");
+    });
     assert!(state.read_with(&cx, |s, _| s.settings.other_mode.is_none()));
     click(&mut cx, "back-to-visual-style");
     for width in [1200.0, 400.0] {

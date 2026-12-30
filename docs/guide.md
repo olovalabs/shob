@@ -113,6 +113,8 @@ To bring back committed worker changes, run `shob worktree review WORKER_DIR` fr
 
 ### Themes
 
+Shob uses **Inter** for the interface and chat, and **OpenMono** for code, diffs and terminal text by default. Both fonts are bundled. Saved font choices take precedence.
+
 Open **Settings → Appearance** to choose a color mode and theme, adjust the accent, background and foreground, and set the font for menus and controls. The font selection doesn't change terminal text. The download and copy buttons beside **Theme** export only appearance settings as JSON.
 
 Expand **Appearance → Advanced** to set interface, chat and code fonts, sizes and styles. Press Enter or leave a size field to apply it. Terminal text is independent. You can also adjust contrast, widen chats, show +/− diff markers or turn off pointer cursors. **Reduce motion** keeps animated clouds still and reduces interface animations. **System** uses the desktop preference at launch.
@@ -121,7 +123,7 @@ Turn on **Separate light and dark modes** to choose different palettes and fonts
 
 Choose **Settings → Appearance → Advanced → Customize colors** to edit General, Chat, Sidebar, Terminal and Status colors or restore appearance defaults. Click a color to pick a swatch or enter a hex value and press Enter. Use **Reload theme** after editing `settings.json`.
 
-**Reset** removes one override. **Reset light colors** or **Reset dark colors** clears all overrides for that mode, including terminal colors. **Restore appearance defaults** clears both modes, selects Shob, restores system mode and font, turns shaders off, and clears the wallpaper selection. Both bulk resets ask for confirmation.
+**Reset** removes one override. **Reset light colors** or **Reset dark colors** clears all overrides for that mode, including terminal colors. **Restore appearance defaults** clears both modes, selects Shob, restores system mode and the default fonts, turns shaders off, and clears the wallpaper selection. Both bulk resets ask for confirmation.
 
 Customize `theme_colors.dark.style` and `theme_colors.light.style` separately. For example, add `"primary": "#ff00ff"` to change buttons, active controls, focus rings, links and the terminal cursor together. Other shared colors are `secondary`, `background`, `surface`, `text`, `muted`, `border`, `success`, `warning` and `danger`. Use `#RRGGBB` or `#RRGGBBAA`; terminal colors must be opaque.
 
