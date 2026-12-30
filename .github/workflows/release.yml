@@ -79,14 +79,6 @@ jobs:
       runner: ubuntu-22.04-arm
       target: aarch64-unknown-linux-gnu
 
-  workers-macos-arm:
-    needs: plan
-    if: needs.plan.outputs.build == 'true'
-    uses: ./.github/workflows/workers.yml
-    with: &macos-arm
-      runner: macos-26
-      target: aarch64-apple-darwin
-
   workers-windows-arm:
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -120,16 +112,6 @@ jobs:
     uses: ./.github/workflows/platform-ci.yml
     with:
       runner: windows-latest
-      browser: true
-      shared_runtime: true
-
-  verify-macos:
-    name: macOS checks
-    needs: workers-macos-arm
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    uses: ./.github/workflows/platform-ci.yml
-    with:
-      runner: macos-26
       browser: true
       shared_runtime: true
 
@@ -176,11 +158,15 @@ jobs:
     uses: ./.github/workflows/portable-release.yml
     with: *linux-arm
 
+  # Keep both workers, platform tests and packaging on one scarce Apple Silicon runner.
   build-macos-arm:
-    name: Build macOS ARM64
-    needs: workers-macos-arm
+    name: Build and test macOS ARM64
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     uses: ./.github/workflows/portable-release.yml
-    with: *macos-arm
+    with:
+      runner: macos-26
+      target: aarch64-apple-darwin
 
   build-windows-arm:
     name: Build Windows ARM64
@@ -227,7 +213,6 @@ jobs:
       - verify
       - verify-linux
       - verify-windows
-      - verify-macos
       - verify-arm
       - delta-tool
       - build-linux
@@ -291,7 +276,7 @@ jobs:
 
   publish-macos-arm:
     name: Stage macOS ARM64
-    needs: [create-release, verify-macos, build-macos-arm]
+    needs: [create-release, build-macos-arm]
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: aarch64-apple-darwin

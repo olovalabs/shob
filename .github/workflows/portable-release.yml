@@ -16,7 +16,12 @@ permissions:
 jobs:
   build:
     name: ${{ inputs.target }}
-    runs-on: ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) && fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] || inputs.runner }}
+    # Evaluate the fallback in the job being retried, not in the original caller.
+    runs-on: >-
+      ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) &&
+          fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] ||
+          (inputs.runner == 'macos-26' && github.run_attempt != '1' && 'macos-15') ||
+          inputs.runner }}
     timeout-minutes: 150
     env:
       CARGO_BUILD_TARGET: ${{ inputs.target }}
@@ -31,12 +36,34 @@ jobs:
           version=$(grep '^version = ' Cargo.toml | head -1 | cut -d'"' -f2)
           test "${GITHUB_REF_NAME#v}" = "$version"
 
+      - name: Identify the native build image for caching
+        shell: bash
+        env:
+          IMAGE: ${{ inputs.runner }}
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            version=$(sw_vers -productVersion)
+            IMAGE="macos-${version%%.*}"
+          fi
+          echo "BUILD_IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
       - uses: ./.github/actions/build-desktop-runtime
         with:
-          runner-image: ${{ inputs.runner }}
-          download: 'true'
+          runner-image: ${{ env.BUILD_IMAGE }}
+          download: ${{ runner.os != 'macOS' }}
+
+      - uses: ./.github/actions/platform-tests
+        if: runner.os == 'macOS' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          browser: 'true'
+
+      - uses: ./.github/actions/build-cleanup
+        if: runner.os == 'macOS'
+        with:
+          runner-image: ${{ env.BUILD_IMAGE }}
 
       - uses: actions/download-artifact@v8
+        if: runner.os != 'macOS'
         with:
           name: cleanup-${{ inputs.target }}
 

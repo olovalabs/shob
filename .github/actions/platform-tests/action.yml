@@ -1,0 +1,18 @@
+name: Platform tests
+description: Exercise the embedded runtime, RPC replay and supported browser surfaces.
+inputs:
+  browser:
+    description: Include browser tests
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Test desktop runtime and RPC replay
+      shell: bash
+      run: >-
+        cargo --config .github/ci.toml test --locked --bin shob --
+        shob_runtime:: agent_bridge:: agent_bridge_rpc:: agent_auth:: skills:: acp_session::pi::
+        recovery_survives_before_transcript_and_after_rotation
+        legacy_recovery_needs_no_observed_tool_start_but_excludes_settled_turns
+        oversized_result_waits_for_exclusive_delivery_and_close_releases_sender
+        ${{ inputs.browser == 'true' && 'browser_engine:: browser_surface:: browser_automation::' || '' }}
