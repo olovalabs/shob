@@ -5,6 +5,10 @@
 #   2. git tag -a v<version> -m "Short release summary" && git push --follow-tags
 # Warm build caches with `gh workflow run release.yml --ref main` and test caches with
 # `gh workflow run full-ci.yml --ref main`. Neither publishes a release.
+#
+# Optional SHOB_RUNNERS repository variable: {"macos-26":"shob-macos-arm64"}.
+# Map hosted images to matching dedicated labels only in runner groups restricted
+# to trusted workflow refs. Labels alone cannot isolate public pull requests.
 
 name: Release
 
@@ -16,6 +20,14 @@ on:
   push:
     tags:
       - "v*"
+    # GitHub ignores path filters for tags. Main only warms dependency caches.
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - runtime/Cargo.lock
+      - runtime/bun.lock
+      - tools/cleanup-worker/Cargo.lock
+      - tools/voice-worker/Cargo.lock
   workflow_dispatch:
 
 concurrency:
@@ -23,72 +35,191 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Avoid prebuilding a tagged commit twice
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.scope.outputs.build }}
+    steps:
+      - id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[] | select(.name | startswith("v")) | .commit.sha')
+            if grep -Fxq "$GITHUB_SHA" <<< "$tags"; then build=false; fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  workers-linux:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/workers.yml
+    with: &linux
+      runner: ubuntu-22.04
+      target: x86_64-unknown-linux-gnu
+
+  workers-windows:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/workers.yml
+    with: &windows
+      runner: windows-latest
+      target: x86_64-pc-windows-msvc
+
+  workers-linux-arm:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/workers.yml
+    with: &linux-arm
+      runner: ubuntu-22.04-arm
+      target: aarch64-unknown-linux-gnu
+
+  workers-macos-arm:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/workers.yml
+    with: &macos-arm
+      runner: macos-26
+      target: aarch64-apple-darwin
+
+  workers-windows-arm:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/workers.yml
+    with: &windows-arm
+      runner: windows-11-arm
+      target: aarch64-pc-windows-msvc
+
   verify:
     name: Core checks
-    if: github.event_name == 'push'
+    needs: workers-linux
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
     with:
       headless_ui: true
+      shared_runtime: true
 
   verify-linux:
     name: Linux checks
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/platform-ci.yml
     with:
       runner: ubuntu-latest
 
   verify-windows:
     name: Windows checks
-    if: github.event_name == 'push'
+    needs: workers-windows
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/platform-ci.yml
     with:
       runner: windows-latest
       browser: true
+      shared_runtime: true
 
   verify-macos:
     name: macOS checks
-    if: github.event_name == 'push'
+    needs: workers-macos-arm
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/platform-ci.yml
     with:
       runner: macos-26
       browser: true
+      shared_runtime: true
+
+  # Keep release-mode replay on the two ARM hosts without a tagged Platform CI job.
+  verify-arm:
+    name: ARM64 RPC replay (${{ matrix.runner }})
+    needs: [workers-linux-arm, workers-windows-arm]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - *linux-arm
+          - *windows-arm
+    runs-on: ${{ github.ref_protected && fromJSON(vars.SHOB_RUNNERS || '{}')[matrix.runner] || matrix.runner }}
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/build-desktop-runtime
+        with:
+          runner-image: ${{ matrix.runner }}
+          download: 'true'
+      - run: "cargo test --locked --release --bin shob -- agent_bridge_rpc::"
 
   build-linux:
     name: Build Linux x64
+    needs: workers-linux
     uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: ubuntu-22.04
-      target: x86_64-unknown-linux-gnu
+    with: *linux
 
   build-windows:
     name: Build Windows x64
+    needs: workers-windows
     uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: windows-latest
-      target: x86_64-pc-windows-msvc
+    with: *windows
 
   build-linux-arm:
     name: Build Linux ARM64
+    needs: workers-linux-arm
     uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: ubuntu-22.04-arm
-      target: aarch64-unknown-linux-gnu
+    with: *linux-arm
 
   build-macos-arm:
     name: Build macOS ARM64
+    needs: workers-macos-arm
     uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: macos-26
-      target: aarch64-apple-darwin
+    with: *macos-arm
 
   build-windows-arm:
     name: Build Windows ARM64
+    needs: workers-windows-arm
     uses: ./.github/workflows/portable-release.yml
-    with:
-      runner: windows-11-arm
-      target: aarch64-pc-windows-msvc
+    with: *windows-arm
+
+  # Compile once alongside the platform builds, not once per asset after staging.
+  delta-tool:
+    name: Prepare optional update tool
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+        if: ${{ !contains(github.ref_name, '-') }}
+        with:
+          sparse-checkout: scripts/build-update-delta.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !contains(github.ref_name, '-') }}
+      - name: Build delta tool
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: |
+          cargo install gpui-updater-release --version 0.4.4 --locked --features cli,delta --root "$RUNNER_TEMP/delta"
+          cp "$RUNNER_TEMP/delta/bin/gpui-updater-release" scripts/
+      - uses: actions/upload-artifact@v7
+        if: ${{ !contains(github.ref_name, '-') }}
+        with:
+          name: delta-tool
+          path: |
+            scripts/gpui-updater-release
+            scripts/build-update-delta.sh
+          if-no-files-found: error
+          overwrite: true
 
   create-release:
     name: Create draft release from tag notes
@@ -97,12 +228,16 @@ jobs:
       - verify-linux
       - verify-windows
       - verify-macos
+      - verify-arm
+      - delta-tool
       - build-linux
       - build-linux-arm
       - build-windows
       - build-windows-arm
       - build-macos-arm
-    if: github.event_name == 'push'
+      - windows-packages
+      - linux-packages
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -134,7 +269,7 @@ jobs:
   publish-linux:
     name: Stage Linux x64
     needs: [create-release, build-linux]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: x86_64-unknown-linux-gnu
@@ -142,7 +277,7 @@ jobs:
   publish-windows:
     name: Stage Windows x64
     needs: [create-release, verify-windows, build-windows]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/publish-portable.yml
     with:
       target: x86_64-pc-windows-msvc
@@ -170,8 +305,10 @@ jobs:
 
   windows-packages:
     name: Windows MSI installer
-    needs: [create-release, verify-windows, build-windows]
-    if: github.event_name == 'push'
+    needs: build-windows
+    permissions:
+      contents: read
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -268,17 +405,20 @@ jobs:
           $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
           "$hash  $msi`n" | Out-File -FilePath "$msi.sha256" -NoNewline -Encoding ascii
 
-      - name: Upload MSI to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $msi = 'shob-x86_64-pc-windows-msvc.msi'
-          gh release upload $env:GITHUB_REF_NAME $msi "$msi.sha256" --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-windows
+          path: shob-x86_64-pc-windows-msvc.msi*
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
 
   linux-packages:
     name: deb, rpm, Arch and AppImage
-    needs: [create-release, build-linux]
-    if: github.event_name == 'push'
+    needs: build-linux
+    permissions:
+      contents: read
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -286,8 +426,6 @@ jobs:
       # writes a per-user copy of both at runtime; an installed package has
       # to ship them properly instead.
       - uses: actions/checkout@v6
-
-      - uses: dtolnay/rust-toolchain@stable
 
       - name: Install packaging tools
         run: |
@@ -652,7 +790,31 @@ jobs:
             sha256sum "$f" > "$f.sha256"
           done
 
-      - name: Upload packages to the release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-linux
+          path: |
+            shob_*.deb*
+            shob-*.rpm*
+            shob-*.pkg.tar.zst*
+            shob-*.AppImage*
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  publish-native:
+    name: Stage Linux packages and Windows MSI
+    needs: create-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          merge-multiple: true
+      - name: Upload packages to the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -660,17 +822,24 @@ jobs:
             shob_*.deb shob_*.deb.sha256 \
             shob-*.rpm shob-*.rpm.sha256 \
             shob-*.pkg.tar.zst shob-*.pkg.tar.zst.sha256 \
-            shob-*.AppImage shob-*.AppImage.sha256 --clobber
+            shob-*.AppImage shob-*.AppImage.sha256 \
+            shob-*.msi shob-*.msi.sha256 --clobber
+
+      - uses: actions/download-artifact@v8
+        if: ${{ !contains(github.ref_name, '-') }}
+        continue-on-error: true
+        with:
+          name: delta-tool
+          path: delta-tool
 
       - name: Build and upload optional AppImage update delta
         if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.payload.outputs.version }}
         run: |
-          asset="shob-${VERSION}-x86_64.AppImage"
-          bash scripts/build-update-delta.sh "$asset" "$asset"
+          asset="shob-${GITHUB_REF_NAME#v}-x86_64.AppImage"
+          bash delta-tool/build-update-delta.sh "$asset" "$asset"
           shopt -s nullglob
           deltas=("$asset".from-*.delta)
           if (( ${#deltas[@]} )); then
@@ -685,9 +854,8 @@ jobs:
       - publish-windows
       - publish-windows-arm
       - publish-macos-arm
-      - windows-packages
-      - linux-packages
-    if: github.event_name == 'push'
+      - publish-native
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

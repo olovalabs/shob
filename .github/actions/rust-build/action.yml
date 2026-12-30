@@ -1,0 +1,54 @@
+name: Prepare Rust builds
+description: Install stable Rust and cache compilation without changing local build profiles.
+inputs:
+  runner-image:
+    description: Hosted image or its dedicated equivalent
+    required: true
+  cache-targets:
+    description: Cache Cargo targets instead of individual compiler outputs
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ runner.os == 'Windows' && runner.arch == 'ARM64' && 'x86_64-pc-windows-msvc' || '' }}
+    - name: Use LLD for Linux linking
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! command -v ld.lld >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lld
+        fi
+        echo "RUSTFLAGS=${RUSTFLAGS:-} -C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+    - uses: Swatinem/rust-cache@v2
+      if: inputs.cache-targets == 'true' && runner.environment == 'github-hosted'
+      with:
+        shared-key: ${{ env.SHOB_CHECK_ONLY == '1' && 'static' || github.job }}
+        key: ${{ inputs.runner-image }}
+        workspaces: . -> target/cargo
+        cache-bin: false
+        save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      id: cache
+      if: inputs.cache-targets != 'true' || runner.environment == 'self-hosted'
+      continue-on-error: true
+      with:
+        version: v0.23.0
+    - name: Configure Cargo
+      shell: bash
+      env:
+        CACHE_READY: ${{ steps.cache.outcome == 'success' }}
+        HOSTED: ${{ runner.environment == 'github-hosted' }}
+        CACHE_MODE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'READ_WRITE' || 'READ_ONLY' }}
+      run: |
+        echo 'CARGO_TARGET_DIR=target/cargo' >> "$GITHUB_ENV"
+        if [[ "$CACHE_READY" == true ]]; then
+          echo 'CARGO_INCREMENTAL=0' >> "$GITHUB_ENV"
+          echo 'RUSTC_WRAPPER=sccache' >> "$GITHUB_ENV"
+          if [[ "$HOSTED" == true ]]; then
+            echo 'SCCACHE_GHA_ENABLED=on' >> "$GITHUB_ENV"
+            echo "SCCACHE_GHA_RW_MODE=$CACHE_MODE" >> "$GITHUB_ENV"
+          fi
+        fi

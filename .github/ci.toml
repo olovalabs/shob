@@ -1,0 +1,23 @@
+# Local dev optimizes dependencies for interactive use. CI tests need assertions, not optimized code.
+[profile.test]
+opt-level = 0
+debug = false
+incremental = false
+
+[profile.test.package."*"]
+opt-level = 0
+
+[profile.test.package.shob]
+opt-level = 0
+
+[profile.test.package.gpui-fast]
+opt-level = 0
+
+[profile.test.package.gpui-component]
+opt-level = 0
+
+[profile.test.package.terminal]
+opt-level = 0
+
+[profile.test.package.alacritty_terminal]
+opt-level = 0

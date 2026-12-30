@@ -6,6 +6,9 @@ on:
       runner:
         required: true
         type: string
+      shared_runtime:
+        type: boolean
+        default: false
       browser:
         type: boolean
         default: false
@@ -16,14 +19,17 @@ permissions:
 jobs:
   test:
     name: Platform tests (${{ inputs.runner }})
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) && fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] || inputs.runner }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/build-desktop-runtime
+        with:
+          runner-image: ${{ inputs.runner }}
+          download: ${{ inputs.shared_runtime }}
       - name: Test desktop runtime and RPC replay${{ inputs.browser && ' and browser' || '' }}
         run: >-
-          cargo test --locked --bin shob --
+          cargo --config .github/ci.toml test --locked --bin shob --
           shob_runtime:: agent_bridge:: agent_bridge_rpc:: agent_auth:: skills:: acp_session::pi::
           recovery_survives_before_transcript_and_after_rotation
           legacy_recovery_needs_no_observed_tool_start_but_excludes_settled_turns

@@ -1,0 +1,87 @@
+name: Native workers
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      target:
+        description: Release target for the optional cleanup engine
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) && fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] || inputs.runner }}
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-desktop-runtime
+        with:
+          runner-image: ${{ inputs.runner }}
+      - name: Preserve worker permissions and digest
+        shell: bash
+        working-directory: target/shob-desktop
+        run: tar -czf worker.tar.gz "$(rustc --print host-tuple)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ inputs.runner }}
+          path: target/shob-desktop/worker.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  cleanup:
+    if: inputs.target != ''
+    runs-on: ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) && fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] || inputs.runner }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_TARGET: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-build
+        with:
+          runner-image: ${{ inputs.runner }}
+      - name: Identify cleanup compiler
+        id: compiler
+        shell: bash
+        run: echo "version=$(rustc --version)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        id: cleanup
+        with:
+          path: shob-${{ inputs.target }}.cleanup.gz
+          key: cleanup-${{ inputs.runner }}-${{ inputs.target }}-${{ steps.compiler.outputs.version }}-${{ hashFiles('tools/cleanup-worker/**', 'src/local_cleanup/**', '.github/workflows/workers.yml', '.github/actions/rust-build/action.yml') }}
+      - name: Build optional voice cleanup engine
+        if: steps.cleanup.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml
+          worker="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/shob-cleanup"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            worker="$worker.exe"
+          elif [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - "$worker"
+            codesign --verify --strict "$worker"
+          fi
+          gzip -9n -c "$worker" > "shob-$CARGO_BUILD_TARGET.cleanup.gz"
+      - uses: actions/cache/save@v5
+        if: steps.cleanup.outputs.cache-hit != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          path: shob-${{ inputs.target }}.cleanup.gz
+          key: ${{ steps.cleanup.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cleanup-${{ inputs.target }}
+          path: shob-${{ inputs.target }}.cleanup.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true

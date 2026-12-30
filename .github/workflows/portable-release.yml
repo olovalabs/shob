@@ -16,10 +16,11 @@ permissions:
 jobs:
   build:
     name: ${{ inputs.target }}
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || (github.ref_protected && startsWith(github.ref, 'refs/tags/v'))) && fromJSON(vars.SHOB_RUNNERS || '{}')[inputs.runner] || inputs.runner }}
     timeout-minutes: 150
     env:
       CARGO_BUILD_TARGET: ${{ inputs.target }}
+      PREBUILD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v6
 
@@ -31,21 +32,23 @@ jobs:
           test "${GITHUB_REF_NAME#v}" = "$version"
 
       - uses: ./.github/actions/build-desktop-runtime
+        with:
+          runner-image: ${{ inputs.runner }}
+          download: 'true'
 
-      - name: Build optional voice cleanup engine
+      - uses: actions/download-artifact@v8
+        with:
+          name: cleanup-${{ inputs.target }}
+
+      - name: Pin the exact cleanup engine shipped with this build
         shell: bash
         run: |
           set -euo pipefail
-          target=$CARGO_BUILD_TARGET
-          cargo build --locked --release --manifest-path tools/cleanup-worker/Cargo.toml
-          worker="$CARGO_TARGET_DIR/$target/release/shob-cleanup"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            worker="$worker.exe"
-          elif [[ "$RUNNER_OS" == macOS ]]; then
-            codesign --force --sign - "$worker"
-            codesign --verify --strict "$worker"
-          fi
-          gzip -9n -c "$worker" > "shob-$target.cleanup.gz"
+          worker=shob-cleanup
+          if [[ "$RUNNER_OS" == Windows ]]; then worker="$worker.exe"; fi
+          gzip -dc "shob-$CARGO_BUILD_TARGET.cleanup.gz" > "$worker"
+          chmod +x "$worker"
+          if [[ "$RUNNER_OS" == macOS ]]; then codesign --verify --strict "$worker"; fi
           echo "SHOB_CLEANUP_WORKER=$worker" >> "$GITHUB_ENV"
 
       - name: Build
@@ -55,20 +58,15 @@ jobs:
           SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
         run: cargo build --locked --release --timings -p shob
 
-      # These targets do not have a separate tagged Platform CI job. Gate
-      # publishing on their host RPC replay tests as well as the worker above.
-      - name: Test ARM64 desktop RPC replay
-        if: startsWith(github.ref, 'refs/tags/v') && runner.arch == 'ARM64' && runner.os != 'macOS'
-        run: "cargo test --locked --release --bin shob -- agent_bridge_rpc::"
-
       - name: Sign macOS build
-        if: runner.os == 'macOS'
+        if: env.PREBUILD != 'true' && runner.os == 'macOS'
         run: |
           binary="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/shob"
           codesign --force --sign - "$binary"
           codesign --verify --strict "$binary"
 
       - name: Verify embedded desktop RPC and reject TUI launch
+        if: env.PREBUILD != 'true'
         shell: bash
         run: |
           python - <<'PY'
@@ -107,6 +105,7 @@ jobs:
           PY
 
       - name: Collect embedded runtime, font, and voice licenses
+        if: env.PREBUILD != 'true'
         shell: bash
         run: |
           cat assets/THIRD-PARTY-RUNTIME-LICENSE runtime/packages/natives/THIRD-PARTY-NOTICES.txt \
@@ -114,7 +113,7 @@ jobs:
             src/voice_call_heart/NOTICE src/voice_call_heart/LICENSE > THIRD-PARTY-RUNTIME-LICENSE
 
       - name: Package Linux or macOS build
-        if: runner.os != 'Windows'
+        if: env.PREBUILD != 'true' && runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +130,7 @@ jobs:
           fi
 
       - name: Package Windows build
-        if: runner.os == 'Windows'
+        if: env.PREBUILD != 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $t = $env:CARGO_BUILD_TARGET
@@ -147,6 +146,7 @@ jobs:
           "$exeHash  shob-$t.exe`n" | Out-File -FilePath "shob-$t.exe.sha256" -NoNewline -Encoding ascii
 
       - name: Save portable packages
+        if: env.PREBUILD != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: shob-${{ inputs.target }}

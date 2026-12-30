@@ -42,9 +42,15 @@ if [[ "$asset" == *.tar.gz ]]; then
     old_payload="$work/${old_asset%.tar.gz}/shob"
 fi
 
-cargo install gpui-updater-release --version 0.4.4 --locked --features cli,delta
+tool="$(dirname "$0")/gpui-updater-release"
+if [[ -f "$tool" ]]; then
+    chmod +x "$tool"
+else
+    cargo install gpui-updater-release --version 0.4.4 --locked --features cli,delta
+    tool=gpui-updater-release
+fi
 delta="$asset.from-$previous.delta"
-gpui-updater-release delta create --old "$old_payload" --new "$new_payload" \
+"$tool" delta create --old "$old_payload" --new "$new_payload" \
     --from "$previous" --to "$version" --out "$delta"
 if (( $(wc -c < "$delta") >= $(wc -c < "$asset") )); then
     rm "$delta"
