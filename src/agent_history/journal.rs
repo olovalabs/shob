@@ -3,6 +3,8 @@ use super::files::{Change, Image, MAX_FILE, checked_path, current, read_limited}
 use anyhow::{Context, Result, ensure};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,6 +12,59 @@ use std::sync::Arc;
 const MAX_JOURNAL: usize = 8 * 1024 * 1024;
 const MAX_CHAIN: usize = 1024;
 const MAX_LINES: usize = 128 * 1024;
+const REPLAY_BYTES: usize = 64 * 1024 * 1024;
+
+pub(crate) struct TravelFiles {
+    root: PathBuf,
+    changes: Vec<Change>,
+    fingerprint: [u8; 32],
+}
+
+impl TravelFiles {
+    pub(crate) fn prepare(cwd: &Path, session: &str, since: u64) -> Result<Self> {
+        Self::load(cwd, session, since, false)
+    }
+
+    pub(crate) fn prepare_redo(cwd: &Path, session: &str, since: u64) -> Result<Self> {
+        Self::load(cwd, session, since, true)
+    }
+
+    fn load(cwd: &Path, session: &str, since: u64, redo: bool) -> Result<Self> {
+        let root = cwd.canonicalize()?;
+        let journal = Journal::open(cwd, Some(session))?;
+        let text = journal.as_ref().map_or("", |j| j.text.as_str());
+        let fingerprint = Sha256::digest(text.as_bytes()).into();
+        let changes = match journal {
+            Some(journal) => journal.travel(&root, cwd, since, redo)?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            root,
+            changes,
+            fingerprint,
+        })
+    }
+
+    pub(crate) fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
+    }
+
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.changes.iter().map(|c| c.path.as_path())
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub(crate) fn apply(&mut self) -> Result<usize> {
+        let count = super::files::apply(&self.root, &self.changes, None)?;
+        for change in &mut self.changes {
+            std::mem::swap(&mut change.from, &mut change.to);
+        }
+        Ok(count)
+    }
+}
 
 pub(super) struct Journal {
     dir: PathBuf,
@@ -141,10 +196,137 @@ impl Journal {
         }
         Ok((rows != 0).then_some(output))
     }
+    fn travel(&self, root: &Path, cwd: &Path, since: u64, redo: bool) -> Result<Vec<Change>> {
+        // Retain just the chain from the last base up to the first selected write,
+        // then every subsequent write (including fresh bases after restarts).
+        let mut chains = BTreeMap::<PathBuf, (Vec<&str>, Option<usize>)>::new();
+        let mut selected = 0;
+        for line in self.text.lines() {
+            let record: Record = serde_json::from_str(line).context("Damaged change journal")?;
+            let (chain, start) = chains.entry(record.path).or_default();
+            if start.is_none()
+                && serde_json::from_str::<serde_json::Value>(line)?
+                    .get("base")
+                    .is_some()
+            {
+                chain.clear();
+            }
+            if record.at >= since {
+                selected += 1;
+                ensure!(selected <= MAX_CHAIN, "Too many writes to revert safely");
+                start.get_or_insert(chain.len());
+            } else {
+                ensure!(start.is_none(), "Out-of-order journal writes");
+            }
+            chain.push(line);
+        }
+        let mut budget = REPLAY_BYTES;
+        let mut changes = BTreeMap::new();
+        for (path, (chain, start)) in chains {
+            let Some(start) = start else { continue };
+            let (before, after) = self
+                .replay(&chain, start, &mut budget)
+                .with_context(|| format!("Cannot replay {}", path.display()))?;
+            let (from, to) = if redo {
+                (before, after)
+            } else {
+                (after, before)
+            };
+            let (change, disk) = reviewed(root, cwd, &path, from, to)?;
+            ensure!(
+                matches!(disk, Disk::Matches),
+                "{} no longer matches the journal",
+                path.display()
+            );
+            if change.from != change.to {
+                ensure!(
+                    changes.insert(change.path.clone(), change).is_none(),
+                    "Ambiguous journal paths"
+                );
+            }
+        }
+        Ok(changes.into_values().collect())
+    }
+
+    fn replay(
+        &self,
+        chain: &[&str],
+        start: usize,
+        budget: &mut usize,
+    ) -> Result<(Option<String>, Option<String>)> {
+        ensure!(
+            chain.len() <= MAX_CHAIN,
+            "Too many changes to replay safely"
+        );
+        let mut original = None;
+        let mut after = None;
+        for (i, line) in chain.iter().enumerate() {
+            let entry: serde_json::Value = serde_json::from_str(line)?;
+            let before = if let Some(base) = entry.get("base") {
+                ensure!(entry.get("gap").is_none(), "Ambiguous snapshot");
+                let snapshot = if base.is_null() {
+                    None
+                } else {
+                    Some(self.blob(base.as_str().context("Invalid base")?)?)
+                };
+                ensure!(
+                    i <= start || snapshot == after,
+                    "Unrecorded changes between writes"
+                );
+                snapshot
+            } else if let Some(gap) = entry.get("gap") {
+                ensure!(i != 0, "No original snapshot");
+                ensure!(i <= start, "Unrecorded changes between writes");
+                self.delta(after.as_deref(), gap)?
+            } else {
+                ensure!(i != 0, "No original snapshot");
+                after.take()
+            };
+            after = self.delta(before.as_deref(), &entry["edit"])?;
+            let sum = entry["sum"]
+                .as_str()
+                .context("No complete snapshot for this edit")?;
+            let valid = match &after {
+                Some(text) => checksum(text) == u64::from_str_radix(sum, 36)?,
+                None => sum == "-",
+            };
+            ensure!(
+                valid,
+                "Incomplete change history; cannot reconstruct this edit"
+            );
+            *budget = budget
+                .checked_sub(
+                    before.as_ref().map_or(0, String::len) + after.as_ref().map_or(0, String::len),
+                )
+                .context("Replay size limit reached")?;
+            if i == start {
+                original = before;
+            }
+        }
+        ensure!(
+            ![&original, &after]
+                .into_iter()
+                .flatten()
+                .any(|s| s.contains(['\0', '\u{fffd}'])),
+            "Not a lossless text snapshot"
+        );
+        Ok((original, after))
+    }
+}
+
+enum Disk {
+    Matches,
+    Changed(Option<Image>),
+}
+
+pub(super) enum Undo {
+    Exact,
+    NonOverlapping,
+    Blocked,
 }
 
 impl Write {
-    fn replay(&self) -> Result<(PathBuf, Option<String>, Option<String>)> {
+    pub fn undo(&self, root: &Path, cwd: &Path) -> Result<(Change, Undo)> {
         let mut lines = self.journal.text[..self.end].lines().rev();
         let selected = lines.next().context("Missing journal entry")?;
         let record = serde_json::from_str::<Record>(selected)?;
@@ -160,70 +342,49 @@ impl Write {
                 break;
             }
         }
-        let mut before = None;
-        let mut after = None;
-        let mut budget = 64 * 1024 * 1024usize;
-        for (i, line) in chain.into_iter().rev().enumerate() {
-            let entry: serde_json::Value = serde_json::from_str(line)?;
-            before = if i == 0 {
-                let base = entry.get("base").context("No original snapshot")?;
-                if base.is_null() {
-                    None
-                } else {
-                    Some(self.journal.blob(base.as_str().context("Invalid base")?)?)
-                }
-            } else if let Some(gap) = entry.get("gap") {
-                self.journal.delta(after.as_deref(), gap)?
-            } else {
-                after.take()
-            };
-            after = self.journal.delta(before.as_deref(), &entry["edit"])?;
-            let sum = entry["sum"]
-                .as_str()
-                .context("No complete snapshot for this edit")?;
-            let valid = match &after {
-                Some(text) => checksum(text) == u64::from_str_radix(sum, 36)?,
-                None => sum == "-",
-            };
-            ensure!(
-                valid,
-                "Incomplete change history; cannot reconstruct this edit"
-            );
-            budget = budget
-                .checked_sub(
-                    before.as_ref().map_or(0, String::len) + after.as_ref().map_or(0, String::len),
-                )
-                .context("Replay size limit reached")?;
-        }
-        ensure!(
-            ![&before, &after]
-                .into_iter()
-                .flatten()
-                .any(|s| s.contains(['\0', '\u{fffd}'])),
-            "Not a lossless text snapshot"
-        );
-        Ok((record.path, before, after))
-    }
-
-    pub fn undo(&self, root: &Path, cwd: &Path) -> Result<(Change, bool)> {
-        let (path, before, after) = self.replay()?;
-        let relative = path
-            .strip_prefix(cwd)
-            .or_else(|_| path.strip_prefix(root))
-            .context("Edit outside this project")?;
-        let disk = current(&checked_path(root, relative)?)?;
-        let safe =
-            disk.as_ref().map(|file| file.bytes.as_slice()) == after.as_deref().map(str::as_bytes);
-        let mode = disk.as_ref().map_or(0o600, |file| file.mode);
-        let image = |text: String| Image {
-            bytes: text.into_bytes(),
-            mode,
+        chain.reverse();
+        let mut budget = REPLAY_BYTES;
+        let (before, after) = self.journal.replay(&chain, chain.len() - 1, &mut budget)?;
+        let (mut change, disk) = reviewed(root, cwd, &record.path, after, before)?;
+        let status = match disk {
+            Disk::Matches => Undo::Exact,
+            Disk::Changed(Some(file)) => match super::hunks::rebase(&mut change, file) {
+                Some(()) => Undo::NonOverlapping,
+                None => Undo::Blocked,
+            },
+            Disk::Changed(None) => Undo::Blocked,
         };
-        Ok((
-            Change::new(relative.to_owned(), after.map(image), before.map(image)),
-            safe,
-        ))
+        Ok((change, status))
     }
+}
+
+fn reviewed(
+    root: &Path,
+    cwd: &Path,
+    path: &Path,
+    after: Option<String>,
+    before: Option<String>,
+) -> Result<(Change, Disk)> {
+    let relative = path
+        .strip_prefix(cwd)
+        .or_else(|_| path.strip_prefix(root))
+        .context("Edit outside this project")?;
+    let disk = current(&checked_path(root, relative)?)?;
+    let safe =
+        disk.as_ref().map(|file| file.bytes.as_slice()) == after.as_deref().map(str::as_bytes);
+    let mode = disk.as_ref().map_or(0o600, |file| file.mode);
+    let image = |text: String| Image {
+        bytes: text.into_bytes(),
+        mode,
+    };
+    Ok((
+        Change::new(relative.to_owned(), after.map(image), before.map(image)),
+        if safe {
+            Disk::Matches
+        } else {
+            Disk::Changed(disk)
+        },
+    ))
 }
 
 // Bun.hash stores seed-zero Wyhash in base 36, both for blobs and for every replayed tip.
@@ -296,10 +457,46 @@ mod tests {
         let write = journal.writes().next().unwrap().1;
         std::fs::write(&path, "header\nnew\n").unwrap();
         let (change, safe) = write.undo(&root, &root).unwrap();
-        assert!(safe);
+        assert!(matches!(safe, Undo::Exact));
         assert_eq!(change.to.unwrap().bytes, b"header\nmy line\n");
+        std::fs::write(&path, "mine\nheader\nnew\n").unwrap();
+        let (change, status) = write.undo(&root, &root).unwrap();
+        assert!(matches!(status, Undo::NonOverlapping));
+        assert_eq!(change.to.unwrap().bytes, b"mine\nheader\nmy line\n");
         std::fs::write(path, "header\nnew\r\n").unwrap();
-        assert!(!write.undo(&root, &root).unwrap().1);
+        assert!(matches!(write.undo(&root, &root).unwrap().1, Undo::Blocked));
+    }
+
+    #[test]
+    fn travel_combines_writes_inclusively_and_toggles_only_after_success() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("a.txt");
+        let first = serde_json::json!({"path":path, "agent":"Main", "tool":"write", "at":1, "base":null, "edit":[[0,0,["header","old",""]]], "sum":"36nj1tbopyglw"});
+        let second = serde_json::json!({"path":path, "agent":"Main", "tool":"edit", "at":2, "gap":[[1,1,["mine"]]], "edit":[[1,1,["new"]]], "sum":"f0t9qy2i593d"});
+        let third = serde_json::json!({"path":path, "agent":"Child", "tool":"bash", "at":3, "edit":[[0,3,[]]], "sum":"-"});
+        let journal = Journal {
+            dir: root.clone(),
+            text: format!("{first}\n{second}\n{third}\n"),
+        };
+        assert!(journal.travel(&root, &root, 1, false).is_err());
+        let mut travel = TravelFiles {
+            changes: journal.travel(&root, &root, 2, false).unwrap(),
+            fingerprint: Sha256::digest(journal.text.as_bytes()).into(),
+            root: root.clone(),
+        };
+        assert_eq!(travel.len(), 1);
+        std::fs::write(&path, "unrelated").unwrap();
+        assert!(travel.apply().is_err());
+        assert!(journal.travel(&root, &root, 2, false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unrelated");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(travel.apply().unwrap(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"header\nmine\n");
+        let redo = journal.travel(&root, &root, 2, true).unwrap();
+        assert!(travel.changes[0].from == redo[0].from);
+        travel.apply().unwrap();
+        assert!(!path.exists());
     }
 
     #[test]

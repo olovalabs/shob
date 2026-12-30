@@ -453,6 +453,14 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                              params={**point, "id": request_point, "revision": saved["revision"]})
             assert rewind["draft"] == "Return the test marker." and rewind["source"] == history["source"], rewind
             assert rewind["session"] not in (history["source"], fork["session"]), rewind
+            travel = {"source": history["source"], "offset": "0", "prompt": "Return the test marker."}
+            preview = command("shob_manage", "travel-preview", action="historyTravel",
+                              params={**travel, "preview": "true"})
+            assert preview["since"] > 0, preview
+            moved = command("shob_manage", "travel-apply", action="historyTravel",
+                            params={**travel, "revision": preview["revision"]})
+            assert moved["draft"] == travel["prompt"] and moved["since"] == preview["since"], moved
+            assert not moved["rows"] and moved["session"] != history["source"], moved
             assert command("get_state", "original-history")["sessionId"] == history["source"]
 
             for label, decision in [("approval-deny", "Deny"), ("approval-allow", "Approve"),
@@ -634,14 +642,15 @@ def check(binary: Path, root: Path, endpoint: str) -> None:
                 child.kill()
                 child.wait()
     sessions = {entry.stem.rsplit("_", 1)[1]: entry for entry in session_dir.glob("*.jsonl")}
-    assert set(sessions) == {state["sessionId"], fork["session"], rewind["session"]}, sessions
-    for session_id in (state["sessionId"], fork["session"], rewind["session"]):
+    assert set(sessions) == {state["sessionId"], fork["session"], rewind["session"], moved["session"]}, sessions
+    for session_id in sessions:
         history = run(*rpc_args, "--session", str(sessions[session_id]),
                       data='{"id":"history","type":"get_messages"}\n')
         reopened = next(row for line in history.splitlines() if line.startswith("{")
                         if (row := json.loads(line)).get("id") == "history")
         assert reopened["success"], reopened
-        assert ("shob-runtime-ok" in json.dumps(reopened.get("data"))) == (session_id != rewind["session"]), reopened
+        has_reply = session_id in (state["sessionId"], fork["session"])
+        assert ("shob-runtime-ok" in json.dumps(reopened.get("data"))) == has_reply, reopened
     catalog = json.loads(run("providers", data='{"action":"catalog"}\n'))
     assert catalog["type"] == "catalog", catalog.get("type")
     row = next(row for row in catalog["rows"] if row["provider"]["id"] == "fixture")

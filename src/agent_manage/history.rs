@@ -325,6 +325,7 @@ impl Manage {
                         let owner = owner.upgrade().ok_or("This pane has closed.")?;
                         owner.update(cx, |app, cx| {
                             app.adopt_history_branch(pane_id, binding, branch, window, cx)
+                                .map(|_| ())
                         })
                     })
                     .map_err(|_| "This window has closed.")?
@@ -344,6 +345,16 @@ impl Manage {
         }));
         cx.notify();
     }
+}
+
+pub(crate) fn travel_branch(
+    raw: Value,
+    source: &str,
+    cwd: &std::path::Path,
+) -> Result<HistoryBranch, String> {
+    let reply: BranchReply = serde_json::from_value(raw)
+        .map_err(|_| "Unexpected rewind response from the bundled agent.")?;
+    load_branch(reply, source, cwd)
 }
 
 fn load_branch(

@@ -225,7 +225,7 @@ export async function manage(
 	try {
 		const cwd = session.sessionManager.getCwd();
 		const context = digest([cwd, session.settings.getAgentDir(), session.sessionId]);
-		check(["memory", "skills", "mcp", "goals", "voice"].includes(action) || Object.hasOwn(panels, action)
+		check(["memory", "skills", "mcp", "goals", "voice", "historyTravel"].includes(action) || Object.hasOwn(panels, action)
 			|| params.context === context, "This chat changed. Refresh first.");
 		const prefix = /^[a-z]+/.exec(action)?.[0] ?? "";
 		const result = prefix === "memory" ? await memory(session, action, params)

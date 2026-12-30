@@ -85,6 +85,8 @@ commands! {
     Model, "model.choose", "Choose model", "Model and agent", Agent, "mod+; m";
     Reasoning, "model.reasoning", "Cycle reasoning effort", "Model and agent", Agent, "none";
     Plan, "agent.plan", "Toggle plan mode", "Model and agent", Agent, "none";
+    UndoPrompt, "agent.undo", "Undo last prompt", "Model and agent", Agent, "none";
+    RedoPrompt, "agent.redo", "Redo reverted prompts", "Model and agent", Agent, "none";
     Fast, "model.fast", "Toggle quick reasoning", "Model and agent", Agent, "none";
     StopAgent, "agent.stop", "Stop agent (or clear an idle prompt)", "Model and agent", Agent, "ctrl+c";
     Dequeue, "agent.dequeue", "Edit last queued message in composer", "Prompt", Agent, "alt+up, shift+up";

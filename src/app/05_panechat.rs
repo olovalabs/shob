@@ -1426,6 +1426,8 @@ const NATIVE_CHAT_COMMANDS: &[(&str, &str)] = &[
     ("/manage", "Open native agent tools"),
     ("/runtime-settings", "Search and change agent preferences"),
     ("/history", "Review session checkpoints and branch from a turn"),
+    ("/undo", "Revert the last prompt and its journaled file changes"),
+    ("/redo", "Restore files and return to the original chat"),
     ("/rewind", "Recover from a checkpoint in a separate thread"),
     ("/checkpoints", "Inspect saved session checkpoints"),
     ("/live", "Manage live voice and microphone access"),

@@ -129,7 +129,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.clear_data_running || self.pane_ref(pane_id).is_none_or(|pane| {
-            pane.chat.running || pane.chat.plan_transition || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
+            pane.chat.running || pane.chat.traveling || pane.chat.plan_transition || pane.chat.deferred_delegation.is_some() || pane.chat.native_follow_up.is_some()
                 || pane.chat.bridge.as_ref().is_some_and(ModelBridge::is_compacting)
         }) {
             return false;
@@ -391,6 +391,7 @@ impl AppState {
         let sent = match dispatch {
             Ok(_) => {
                 pane.chat.bridge_needs_context = false;
+                pane.chat.redo = None;
                 let consumed_thread_context = pane.chat.thread_origin.as_mut()
                     .and_then(|origin| origin.seed.take()).is_some();
                 if save_history && let Some(log) = pane.chat.conversation.as_mut() {

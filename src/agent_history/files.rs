@@ -1,3 +1,4 @@
+use super::hunks::Pick;
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::{self, File},
@@ -202,24 +203,26 @@ fn replace(root: &Path, path: &Path, from: Option<&Image>, to: Option<&Image>) -
     Ok(())
 }
 
-pub(super) fn apply(root: &Path, changes: &[Change], remove_extras: bool) -> Result<usize> {
+pub(super) fn apply(root: &Path, changes: &[Change], picks: Option<&[Pick]>) -> Result<usize> {
     static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-    let _guard = LOCK.try_lock().context("Another restore is in progress")?;
+    let _guard = LOCK.lock();
     ensure!(root.canonicalize()? == root, "The project folder changed");
-    let selected = |c: &&Change| remove_extras || c.to.is_some();
-    for change in changes.iter().filter(selected) {
-        check(root, &change.path, change.from.as_ref())?;
-    }
-    let mut count = 0;
+    let mut selected = Vec::new();
     for (i, change) in changes.iter().enumerate() {
-        if !selected(&change) {
+        let pick = picks.map_or(&Pick::Whole, |p| &p[i]);
+        if matches!(pick, Pick::Keep) {
             continue;
         }
-        if let Err(error) = replace(root, &change.path, change.from.as_ref(), change.to.as_ref()) {
+        check(root, &change.path, change.from.as_ref())?;
+        selected.push((change, pick.partial(change)?));
+    }
+    for (i, (change, partial)) in selected.iter().enumerate() {
+        let target = partial.as_ref().or(change.to.as_ref());
+        if let Err(error) = replace(root, &change.path, change.from.as_ref(), target) {
             let mut conflicts = Vec::new();
-            for prior in changes[..i].iter().rev().filter(selected) {
-                if let Err(err) = replace(root, &prior.path, prior.to.as_ref(), prior.from.as_ref())
-                {
+            for (prior, partial) in selected[..i].iter().rev() {
+                let target = partial.as_ref().or(prior.to.as_ref());
+                if let Err(err) = replace(root, &prior.path, target, prior.from.as_ref()) {
                     conflicts.push(format!("{}: {err:#}", prior.path.display()));
                 }
             }
@@ -231,9 +234,8 @@ pub(super) fn apply(root: &Path, changes: &[Change], remove_extras: bool) -> Res
             return Err(error)
                 .with_context(|| format!("Could not restore {}", change.path.display()));
         }
-        count += 1;
     }
-    Ok(count)
+    Ok(selected.len())
 }
 
 #[cfg(test)]
@@ -259,11 +261,11 @@ mod tests {
             Change::new("b".into(), None, image("")),
         ];
         fs::write(&b, "mine").unwrap();
-        assert!(apply(&root, &changes, true).is_err());
+        assert!(apply(&root, &changes, None).is_err());
         assert_eq!(fs::read(&a).unwrap(), b"work");
         assert_eq!(fs::read(&b).unwrap(), b"mine");
         fs::remove_file(&b).unwrap();
-        apply(&root, &changes, true).unwrap();
+        apply(&root, &changes, None).unwrap();
         assert!(!a.exists());
         assert_eq!(fs::read(b).unwrap(), b"");
     }
@@ -277,7 +279,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.join("link")).unwrap();
         for path in ["../other", "link/new", ".git/config", "link"] {
             let change = Change::new(path.into(), None, image("bad"));
-            assert!(apply(&root, &[change], true).is_err());
+            assert!(apply(&root, &[change], None).is_err());
         }
         assert!(!outside.path().join("new").exists());
     }

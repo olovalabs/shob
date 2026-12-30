@@ -24,6 +24,7 @@ use crate::{
 mod desktop;
 mod goals;
 mod history;
+pub(crate) use history::travel_branch;
 mod memory;
 mod plugins;
 mod security;

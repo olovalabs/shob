@@ -309,7 +309,7 @@ fn inventory(root: &Path) -> Result<(BTreeSet<PathBuf>, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::files::apply;
+    use super::super::{Review, files::apply};
     use super::*;
 
     #[test]
@@ -327,17 +327,21 @@ mod tests {
         fs::write(root.join("new"), "keep").unwrap();
         let point = list(&store).unwrap().pop().unwrap();
         assert_eq!(point.files, 2);
-        let changes = point.review(&root, &store).unwrap();
+        let review = || {
+            let changes = point.review(&root, &store).unwrap();
+            Review::new(String::new(), root.clone(), changes, false, false)
+        };
+        let first = review();
         fs::write(root.join("b"), "intervening").unwrap();
-        assert!(apply(&root, &changes, false).is_err());
+        assert!(apply(&root, &first.changes, Some(&first.picks)).is_err());
         assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "intervening");
-        let changes = point.review(&root, &store).unwrap();
-        apply(&root, &changes, false).unwrap();
+        let next = review();
+        apply(&root, &next.changes, Some(&next.picks)).unwrap();
         assert_eq!(fs::read(root.join("src/a")).unwrap(), b"a\0b");
         assert_eq!(fs::read(root.join("b")).unwrap(), b"old");
         assert_eq!(fs::read(root.join("new")).unwrap(), b"keep");
         let changes = point.review(&root, &store).unwrap();
-        apply(&root, &changes, true).unwrap();
+        apply(&root, &changes, None).unwrap();
         assert!(!root.join("new").exists());
         assert_eq!(fs::read(root.join(".env")).unwrap(), b"secret");
     }

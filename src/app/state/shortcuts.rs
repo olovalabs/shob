@@ -477,6 +477,14 @@ impl AppState {
                     Model => self.open_agent_auth(id, AgentDialogPage::Models, window, cx),
                     Reasoning => self.cycle_shortcut_reasoning(id, cx),
                     Plan => self.toggle_plan_mode(id, cx),
+                    UndoPrompt | RedoPrompt => {
+                        let redo = command == RedoPrompt;
+                        if !self.pane_ref(id).is_some_and(|pane| pane.chat.can_travel(redo)) {
+                            return false;
+                        }
+                        let action = if redo { time_travel::Action::Redo } else { time_travel::Action::Undo };
+                        self.time_travel(id, action, window, cx);
+                    }
                     Fast => self.toggle_fast_mode(id, cx),
                     Dequeue => return self.restore_last_follow_up(id, window, cx),
                     StopAgent | InterruptPrompt => {

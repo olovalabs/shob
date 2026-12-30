@@ -6,6 +6,8 @@ impl AppState {
         render: ChatRenderContext<'_>,
     ) -> AnyElement {
         let ChatMessageOptions {
+            native,
+            latest_prompt,
             pane_id,
             conversation,
             index,
@@ -72,6 +74,8 @@ impl AppState {
                 },
             ),
             ChatRole::User => {
+                use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
+                let rewind_label = if latest_prompt { "Undo" } else { "Revert to here" };
                 let text = message
                     .literal
                     .get_or_init(|| SharedString::from(message.text.as_str()))
@@ -108,7 +112,19 @@ impl AppState {
                             }
                         }))
                 });
-                div()
+                let prompt_action = |button: gpui::Stateful<Div>, label: &'static str, icon: &'static str| {
+                    button
+                        .role(gpui::Role::Button)
+                        .flex_shrink_0()
+                        .size(px(26.))
+                        .flex().items_center().justify_center()
+                        .rounded(px(7.))
+                        .hover(move |s| s.bg(tokens.pane_header_btn_hover))
+                        .focus_visible(move |s| s.bg(tokens.pane_header_btn_hover).text_color(tokens.chat().foreground))
+                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+                        .child(svg().path(icon).size(px(15.)).text_color(tokens.chat().muted))
+                };
+                let row = div()
                     .w_full()
                     .flex()
                     .flex_col()
@@ -156,71 +172,85 @@ impl AppState {
                             .flex()
                             .items_center()
                             .justify_end()
-                            .gap(px(2.0))
-                            .child(chat_copy_button(
-                                format!("{prefix}chat-copy-user-{pane_id}-{index}").into(),
-                                text.clone(),
-                                "Copy prompt".into(),
-                                tokens,
-                            ))
+                            .mt(px(4.))
+                            .mr(px(3.))
+                            .gap(px(2.))
+                            .child({
+                                let copy = text.clone();
+                                prompt_action(tool_path_link(
+                                    format!("{prefix}chat-copy-user-{pane_id}-{index}").into(),
+                                    "Copy prompt".into(), host,
+                                    move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.to_string())),
+                                ), "Copy prompt", "icons/chat-copy.svg")
+                            })
                             .when(!is_worker, |actions| {
-                                let text = text.clone();
+                                let edit = text.clone();
                                 let annotate = message.clone();
-                                actions.child(
-                                    tool_path_link(
-                                        format!("chat-annotate-user-{pane_id}-{index}").into(),
-                                        "Annotate a line".into(),
-                                        host,
-                                        move |this, window, cx| this.annotate_message(pane_id, annotate.clone(), window, cx),
-                                    )
-                                    .px(px(4.)).text_size(px(11.)).text_color(tokens.chat().muted)
-                                    .hover(move |s| s.text_color(tokens.chat().foreground))
-                                    .child("Annotate"),
-                                ).child(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "chat-edit-user-{pane_id}-{index}"
-                                        )))
-                                        .tab_index(0)
-                                        .size(px(22.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(5.0))
-                                        .text_color(tokens.text_muted)
-                                        .cursor(CursorStyle::PointingHand)
-                                        .hover(move |style| {
-                                            style
-                                                .bg(tokens.sidebar_item_hover)
-                                                .text_color(tokens.text_primary)
-                                        })
-                                        .tooltip(|window, cx| {
-                                            gpui_component::tooltip::Tooltip::new(
-                                                "Edit in empty composer",
-                                            )
-                                            .build(window, cx)
-                                        })
-                                        .on_click(host.listener(move |this, _, window, cx| {
-                                            if let Some(pane) = this.pane_ref(pane_id)
-                                                && let Some(input) = pane.input_state.clone()
+                                actions
+                                    .child(prompt_action(tool_path_link(
+                                        format!("chat-edit-user-{pane_id}-{index}").into(),
+                                        "Edit in empty composer".into(), host,
+                                        move |app, window, cx| {
+                                            if let Some(input) = app.pane_ref(pane_id).and_then(|p| p.input_state.clone())
                                                 && input.read(cx).value().trim().is_empty()
                                             {
                                                 input.update(cx, |input, cx| {
-                                                    input.set_value(text.clone(), window, cx);
+                                                    input.set_value(edit.clone(), window, cx);
                                                     input.focus(window, cx);
                                                 });
                                             }
-                                        }))
-                                        .child(
-                                            svg()
-                                                .path("icons/pencil.svg")
-                                                .size(px(14.0))
-                                                .text_color(tokens.text_muted),
-                                        ),
-                                )
+                                        },
+                                    ), "Edit in empty composer", "icons/pencil.svg"))
+                                    .child(prompt_action(tool_path_link(
+                                        format!("chat-annotate-user-{pane_id}-{index}").into(),
+                                        "Annotate a line".into(), host,
+                                        move |app, window, cx| app.annotate_message(pane_id, annotate.clone(), window, cx),
+                                    ), "Annotate a line", "icons/annotate.svg"))
+                                    .when(native, |actions| {
+                                        let target = Arc::downgrade(message);
+                                        let fork = target.clone();
+                                        let rewind_id = if latest_prompt { "undo" } else { "revert" };
+                                        actions
+                                            .child(div().mx(px(3.)).w(px(1.)).h(px(13.)).bg(tokens.border_subtle))
+                                            .child(prompt_action(tool_path_link(
+                                                format!("chat-fork-user-{pane_id}-{index}").into(),
+                                                "Fork from here".into(), host,
+                                                move |app, window, cx| app.time_travel(
+                                                    pane_id, time_travel::Action::Fork(fork.clone()), window, cx,
+                                                ),
+                                            ), "Fork from here", "icons/git-branch.svg"))
+                                            .child(prompt_action(tool_path_link(
+                                                format!("chat-{rewind_id}-user-{pane_id}-{index}").into(),
+                                                rewind_label.into(), host,
+                                                move |app, window, cx| app.time_travel(
+                                                    pane_id, time_travel::Action::Revert(target.clone()), window, cx,
+                                                ),
+                                            ), rewind_label, "icons/undo-2.svg"))
+                                    })
                             }),
-                    )
-                    .into_any_element()
+                    );
+                if native && !is_worker {
+                    let owner = host.app.clone();
+                    let target = Arc::downgrade(message);
+                    row.context_menu(move |menu, _, _| {
+                        let host = UiHost::new(owner.clone());
+                        let copy = text.clone();
+                        let fork = target.clone();
+                        let rewind = target.clone();
+                        menu.item(PopupMenuItem::new("Copy message").on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.to_string()));
+                        }))
+                        .item(PopupMenuItem::new("Fork from here").on_click(host.listener(move |app, _, window, cx| {
+                            app.time_travel(pane_id, time_travel::Action::Fork(fork.clone()), window, cx);
+                        })))
+                        .separator()
+                        .item(PopupMenuItem::new(rewind_label).on_click(host.listener(move |app, _, window, cx| {
+                            app.time_travel(pane_id, time_travel::Action::Revert(rewind.clone()), window, cx);
+                        })))
+                    }).into_any_element()
+                } else {
+                    row.into_any_element()
+                }
             }
             ChatRole::Assistant => {
                 let id =

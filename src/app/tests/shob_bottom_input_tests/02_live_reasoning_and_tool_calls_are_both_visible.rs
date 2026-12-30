@@ -1931,6 +1931,50 @@ fn worked_header_keeps_a_failed_command_visible_with_the_final_answer() {
 }
 
 #[test]
+fn prompt_actions_move_undo_to_the_newest_message() {
+    let mut app = TestAppContext::new();
+    let (mut cx, state) = open_app(&mut app);
+    cx.update_window_entity(&state, |app, window, cx| {
+        app.projects[0].sessions[0].kind = SessionKind::Agent;
+        app.set_chat_mode(1, true, window, cx);
+        let chat = &mut app.pane_mut(1).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Add a search field.".into())));
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-undo-user-1-0").is_some());
+    cx.update_window_entity(&state, |app, _, cx| {
+        let chat = &mut app.pane_mut(1).unwrap().chat;
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::Assistant, "Added search to the sidebar.".into())));
+        chat.messages.push(Arc::new(ChatMessage::new(ChatRole::User, "Add a keyboard shortcut too.".into())));
+        chat.mark_active_dirty();
+        chat.notify_content(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    assert!(cx.debug_bounds("chat-undo-user-1-0").is_none());
+    assert!(cx.debug_bounds("chat-undo-user-1-2").is_some());
+    assert!(cx.debug_bounds("chat-fork-user-1-0").is_some());
+    let earlier = cx.debug_bounds("chat-revert-user-1-0").unwrap().center();
+    cx.simulate_mouse_move(earlier, None, Modifiers::none());
+    capture_chat_test(&mut cx, "prompt-toolbar.png");
+    if std::env::var_os("SHOB_CHAT_CAPTURE_DIR").is_some() {
+        cx.update_window_entity(&state, |app, window, cx| {
+            app.set_theme_preference(ThemePreference::Dark, Some(window), cx);
+        });
+        capture_chat_test(&mut cx, "prompt-toolbar-dark.png");
+    }
+    cx.simulate_mouse_down(earlier, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(earlier, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    capture_chat_test(&mut cx, "prompt-actions.png");
+}
+
+#[test]
 fn agent_pane_discloses_long_prompts_and_wraps_code() {
     let mut app = TestAppContext::new();
     let (mut cx, state) = open_app(&mut app);
@@ -2015,6 +2059,9 @@ fn agent_pane_discloses_long_prompts_and_wraps_code() {
     assert!(transcript_composer.bottom() > composer.bottom());
     assert!((bottom - transcript_composer.bottom()).abs() <= px(16.0));
     cx.run_until_parked();
+    cx.draw_frame().unwrap();
+    let undo = cx.debug_bounds("chat-undo-user-1-0").unwrap();
+    cx.simulate_mouse_move(undo.center(), None, Modifiers::none());
     cx.draw_frame().unwrap();
     capture_chat_test(&mut cx, "folded-agent-prompt.png");
     let toggle = cx.debug_bounds("user-message-disclosure-0").unwrap();

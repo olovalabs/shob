@@ -666,6 +666,8 @@ impl ChatRowTarget {
 }
 
 struct ChatMessageOptions<'a> {
+    native: bool,
+    latest_prompt: bool,
     pane_id: usize,
     conversation: &'a str,
     index: usize,

@@ -479,6 +479,16 @@ impl AppState {
                     .when(pane.chat.active, |row| {
                         row.child(self.render_agent_permission(pane, false, window, cx))
                     })
+                    .when(pane.chat.active && pane.chat.redo.is_some(), |row| row.child(
+                        div().id(("travel-redo", pane_id)).debug_selector(|| "travel-redo".into())
+                            .px(px(6.)).rounded(px(4.)).text_size(px(13.)).text_color(tokens.text_secondary)
+                            .cursor_pointer().tab_index(0).role(gpui::Role::Button).aria_label("Redo")
+                            .hover(|style| style.bg(tokens.pane_header_btn_hover))
+                            .child("Redo")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.time_travel(pane_id, time_travel::Action::Redo, window, cx);
+                            }))
+                    ))
                     .when(pane.chat.active && pane.chat.plan_mode, |row| row.child(
                         div().id(("plan-mode-chip", pane_id)).debug_selector(|| "plan-mode-chip".into())
                             .flex().items_center().gap(px(4.0)).border_l_1().border_color(tokens.border_subtle)

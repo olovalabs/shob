@@ -41,6 +41,7 @@ impl Render for AppState {
             .size_full()
             .child(content)
             .children(toast)
+            .children(Root::render_notification_layer(window, cx))
             .children(dialogs.map(|dialogs| gpui::deferred(dialogs).with_priority(1)))
             .into_any_element()
     }

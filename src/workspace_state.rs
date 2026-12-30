@@ -120,6 +120,8 @@ pub struct SavedChat {
     pub(crate) pull_request_scope: Option<crate::git_hosting::PullRequestScope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) thread_origin: Option<crate::thread_tools::Origin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) redo: Option<crate::time_travel::Redo>,
     pub models: Vec<SavedModelChat>,
 }
 

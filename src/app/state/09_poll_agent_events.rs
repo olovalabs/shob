@@ -1014,7 +1014,7 @@ impl AppState {
         let Some(pane) = self.pane_ref(pane_id) else {
             return;
         };
-        if pane.clipboard_image_pending || pane.input_submitting {
+        if pane.clipboard_image_pending || pane.input_submitting || pane.chat.traveling {
             return;
         }
         if pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
@@ -1053,6 +1053,15 @@ impl AppState {
         };
         let command = input.read(cx).value().trim().to_owned();
         let native = !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp);
+        if native && matches!(command.as_str(), "/undo" | "/redo") {
+            set_input_text(&input, String::new(), window, cx);
+            self.time_travel(pane_id, if command == "/redo" {
+                time_travel::Action::Redo
+            } else {
+                time_travel::Action::Undo
+            }, window, cx);
+            return;
+        }
         if native && let Some(args) = command_argument(&command, "/annotate") {
             set_input_text(&input, String::new(), window, cx);
             self.annotate_review(pane_id, args, window, cx);

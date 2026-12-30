@@ -97,7 +97,7 @@ impl AppState {
         branch: HistoryBranch,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         if self.management_binding(pane_id)?.0 != expected {
             return Err("This chat changed before the branch could be opened.".into());
         }
@@ -153,7 +153,7 @@ impl AppState {
         }
         self.schedule_workspace_save(cx);
         cx.notify();
-        Ok(())
+        Ok(id)
     }
 
     fn stop_chat_turn(&mut self, id: usize, cx: &mut Context<Self>) -> Result<bool, String> {

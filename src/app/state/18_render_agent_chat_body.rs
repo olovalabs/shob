@@ -219,6 +219,9 @@ impl AppState {
         source.sync_rows(row_count, std::hash::Hasher::finish(&hasher));
         let host = UiHost::new(cx.weak_entity());
         let snapshot = Rc::new(ChatSnapshot {
+            native: !worker && self.pane_ref(pane_id).is_some_and(|pane| {
+                !pane.chat.selected_model.as_ref().is_some_and(agent_auth::AgentModel::is_acp)
+            }),
             markdown: self.pane_ref(pane_id).map(|pane| {
                 gpui_component::text::AgentMarkdownContext {
                     pane_id,
@@ -1075,6 +1078,8 @@ impl AppState {
                 .child(tool_activity_branch(tokens).child(Self::render_chat_message(
                     message,
                     ChatMessageOptions {
+                        native: snapshot.native,
+                        latest_prompt: false,
                         pane_id: snapshot.pane_id,
                         conversation: snapshot.conversation.as_ref(),
                         index: *index,
@@ -1098,6 +1103,8 @@ impl AppState {
                 Self::render_chat_message(
                     message,
                     ChatMessageOptions {
+                        native: snapshot.native,
+                        latest_prompt: cached.state.turn_start == index + 1,
                         pane_id: snapshot.pane_id,
                         conversation: snapshot.conversation.as_ref(),
                         index,

@@ -2340,6 +2340,7 @@ impl ChatRowCache {
 /// Row storage is shared with list callbacks; invalidation drops mutable
 /// message handles before the next event, avoiding copy-on-write of live text.
 struct ChatSnapshot {
+    native: bool,
     markdown: Option<gpui_component::text::AgentMarkdownContext>,
     work_started_at: Option<u64>,
     focused_layout: bool,

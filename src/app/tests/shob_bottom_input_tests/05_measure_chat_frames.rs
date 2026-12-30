@@ -1383,6 +1383,7 @@ fn codex_markdown_reference_capture() {
                 let rows = AppState::build_chat_rows(&pane.chat, false);
                 let count = rows.borrow().rows.len();
                 let snapshot = ChatSnapshot {
+                    native: true,
                     markdown: Some(gpui_component::text::AgentMarkdownContext {
                         pane_id: self.pane_id,
                         base: Arc::from(owner.agent_working_directory_ref(pane)),

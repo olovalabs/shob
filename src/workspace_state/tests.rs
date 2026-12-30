@@ -139,6 +139,7 @@ fn full_workspace_roundtrips() {
                             pull_request: None,
                             pull_request_scope: None,
                             thread_origin: None,
+                            redo: None,
                             models: vec![SavedModelChat {
                                 model: Some(AgentModel {
                                     provider: "commandcode".into(),

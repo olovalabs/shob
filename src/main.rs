@@ -135,6 +135,7 @@ mod subagent_chat;
 mod system_detection;
 mod theme;
 mod thread_tools;
+mod time_travel;
 mod updater;
 mod voice_call_tts;
 #[cfg(all(

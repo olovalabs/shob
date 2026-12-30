@@ -361,6 +361,16 @@ Use `/thinking inherit` for the runtime’s default reasoning effort, or choose 
 
 Type `/` in chat to browse commands. Use `/model` or `/login` with an optional search term, `/hotkeys` to edit shortcuts, `/resume` to search threads, and `/context` to open the context panel. `/export` offers JSON or offline HTML. During a native turn, `/steer message` guides the current run, `/follow-up message` waits for it to finish, and `/stop` cancels it and pauses the queue.
 
+### Undo, redo and selective rollback
+
+In an idle native chat, hover over or right-click a prompt. Choose **Undo** on the latest prompt or **Revert to here** on an earlier one. If files will change, review the list before confirming. Shob opens a linked thread just before that prompt and puts it back in the composer for editing. The original conversation stays intact. Choose **Fork from here** instead to start from that prompt without changing any files.
+
+Before sending another prompt, choose **Undo** on the **Rewound** notification or **Redo** in the composer to restore the files and return to the original thread. The command palette also offers **Undo last prompt** and **Redo reverted prompts**, or type `/undo` and `/redo`.
+
+File changes affect all chats sharing the working folder. Only supported writes recorded in the agent’s edit journal can be reversed. Shell effects, Git operations and other unrecorded changes are not restored. Shob refuses conflicting edits rather than overwriting newer work. To restore only particular files or hunks without changing the conversation, open **Context → Tools → Changes**.
+
+### Native chat commands
+
 Use `/compact` between turns in an active native conversation to summarize older model context without removing the visible transcript. Add instructions such as `/compact keep file paths and test failures`. This can incur model usage and is unavailable for ACP agents.
 
 Use `/review` for a code review. Select a finding to open its source or draft a fix. `/annotate code-review` opens the project diff for line comments; `/annotate message` lets you quote a line of the last completed answer. Review the resulting draft before sending it.

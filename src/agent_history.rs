@@ -1,6 +1,9 @@
 mod checkpoint;
 mod files;
+mod hunks;
 mod journal;
+
+pub(crate) use journal::TravelFiles;
 
 use crate::{AppState, ChatMessage, ChatRole, MONO_FONT, ThemeTokens, ToolState};
 use anyhow::{Context as _, Result, ensure};
@@ -14,6 +17,7 @@ use gpui_component::{
     Disableable as _, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
 };
+use hunks::{Hunk, Pick};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 const PAGE: usize = 20;
@@ -222,14 +226,22 @@ struct Review {
     changes: Arc<Vec<Change>>,
     undo: bool,
     conflict: bool,
-    remove: bool,
-    extras: usize,
+    picks: Vec<Pick>,
     detail: Option<(usize, Preview)>,
 }
 
 impl Review {
     fn new(title: String, root: PathBuf, changes: Vec<Change>, undo: bool, conflict: bool) -> Self {
-        let extras = changes.iter().filter(|c| c.to.is_none()).count();
+        let picks = changes
+            .iter()
+            .map(|c| {
+                if undo || c.to.is_some() {
+                    Pick::Whole
+                } else {
+                    Pick::Keep
+                }
+            })
+            .collect();
         let detail = (changes.len() == 1).then(|| (0, Preview::new(&changes[0])));
         Self {
             title,
@@ -237,8 +249,7 @@ impl Review {
             changes: Arc::new(changes),
             undo,
             conflict,
-            remove: undo,
-            extras,
+            picks,
             detail,
         }
     }
@@ -248,9 +259,25 @@ struct Preview {
     summary: SharedString,
     before: SharedString,
     after: SharedString,
+    hunks: Arc<[Hunk]>,
+    index: usize,
 }
 
 impl Preview {
+    fn show(&mut self, change: &Change, index: usize) {
+        let h = &self.hunks[index];
+        self.index = index;
+        self.before = excerpt(
+            &change.from.as_ref().unwrap().bytes[h.old.clone()],
+            '-',
+            h.old_line,
+        );
+        self.after = excerpt(
+            &change.to.as_ref().unwrap().bytes[h.new.clone()],
+            '+',
+            h.new_line,
+        );
+    }
     fn new(change: &Change) -> Self {
         let describe = |image: &Option<files::Image>| {
             image.as_ref().map_or_else(
@@ -265,6 +292,20 @@ impl Preview {
             && !a.contains('\0')
             && !b.contains('\0')
         {
+            if change.from.is_some() && change.to.is_some() && a != b {
+                if let Some(hunks) = hunks::diff(a, b) {
+                    let mut detail = Self {
+                        summary: summary.into(),
+                        before: SharedString::default(),
+                        after: SharedString::default(),
+                        hunks: hunks.into(),
+                        index: 0,
+                    };
+                    detail.show(change, 0);
+                    return detail;
+                }
+                summary.push_str("  ·  Large rewrite · whole file only");
+            }
             let mut first = 1;
             let head: usize = a
                 .split_inclusive('\n')
@@ -282,49 +323,53 @@ impl Preview {
                 .take_while(|(x, y)| x == y)
                 .map(|(x, _)| x.len())
                 .sum();
-            let excerpt = |text: &str, sign: char| {
-                use std::fmt::Write as _;
-                let changed = &text[head..text.len() - tail];
-                let mut result = String::new();
-                let mut shown = 0;
-                for (i, line) in changed.split_inclusive('\n').take(80).enumerate() {
-                    let limit = line.floor_char_boundary(
-                        2048.min((16 * 1024usize).saturating_sub(result.len())),
-                    );
-                    if limit == 0 {
-                        break;
-                    }
-                    let _ = writeln!(
-                        result,
-                        "{sign}{:>5}  {}",
-                        first + i,
-                        line[..limit].trim_end_matches('\n').replace('\r', "␍")
-                    );
-                    shown += limit;
-                    if limit < line.len() {
-                        break;
-                    }
-                }
-                if shown < changed.len() {
-                    result.push_str("… Preview clipped");
-                } else if shown > 0 && !changed.ends_with('\n') {
-                    result.push_str("No final newline");
-                }
-                SharedString::from(result)
-            };
             return Self {
                 summary: summary.into(),
-                before: excerpt(a, '-'),
-                after: excerpt(b, '+'),
+                before: excerpt(&old[head..old.len() - tail], '-', first),
+                after: excerpt(&new[head..new.len() - tail], '+', first),
+                hunks: Arc::default(),
+                index: 0,
             };
         }
-        summary.push_str("  ·  Binary file");
+        summary.push_str("  ·  Binary file · whole file only");
         Self {
             summary: summary.into(),
             before: SharedString::default(),
             after: SharedString::default(),
+            hunks: Arc::default(),
+            index: 0,
         }
     }
+}
+
+fn excerpt(bytes: &[u8], sign: char, first: usize) -> SharedString {
+    use std::fmt::Write as _;
+    let changed = std::str::from_utf8(bytes).unwrap();
+    let mut result = String::new();
+    let mut shown = 0;
+    for (i, line) in changed.split_inclusive('\n').take(80).enumerate() {
+        let limit =
+            line.floor_char_boundary(2048.min((16 * 1024usize).saturating_sub(result.len())));
+        if limit == 0 {
+            break;
+        }
+        let _ = writeln!(
+            result,
+            "{sign}{:>5}  {}",
+            first + i,
+            line[..limit].trim_end_matches('\n').replace('\r', "␍")
+        );
+        shown += limit;
+        if limit < line.len() {
+            break;
+        }
+    }
+    if shown < changed.len() {
+        result.push_str("… Preview clipped");
+    } else if shown > 0 && !changed.ends_with('\n') {
+        result.push_str("No final newline");
+    }
+    result.into()
 }
 
 struct History {
@@ -466,12 +511,16 @@ impl History {
                     .context("No lossless journal entry")
                     .and_then(|w| w.undo(&root, &scope.cwd));
                 match result {
-                    Ok((change, safe)) => Ok(Review::new(
-                        "Undo · recorded result → original".into(),
+                    Ok((change, status)) => Ok(Review::new(
+                        if matches!(status, journal::Undo::NonOverlapping) {
+                            "Undo · only non-overlapping hunks · later edits kept".into()
+                        } else {
+                            "Undo · recorded result → original".into()
+                        },
                         root,
                         vec![change],
                         true,
-                        !safe,
+                        matches!(status, journal::Undo::Blocked),
                     )),
                     Err(error) => {
                         let Some(patch) = patch else {
@@ -490,6 +539,8 @@ impl History {
                                 summary: format!("Read only · {error}").into(),
                                 before: SharedString::default(),
                                 after: patch,
+                                hunks: Arc::default(),
+                                index: 0,
                             },
                         ));
                         Ok(review)
@@ -511,7 +562,7 @@ impl History {
         let scope = self.project(cx, true);
         let root = review.root.clone();
         let changes = review.changes.clone();
-        let remove = review.remove;
+        let picks = review.picks.clone();
         self.run(
             cx,
             move || {
@@ -519,7 +570,7 @@ impl History {
                     scope?.cwd.canonicalize()? == root,
                     "The project folder changed"
                 );
-                files::apply(&root, &changes, remove)
+                files::apply(&root, &changes, Some(&picks))
             },
             |this, count| {
                 this.review = None;
@@ -696,46 +747,67 @@ impl History {
             if review.changes.is_empty() {
                 return body.child("All captured files match the checkpoint.");
             }
-            body = body.child(div().text_color(t.text_secondary).child(format!(
-                "{} files will be created or replaced. Restoring replaces current contents, including unsaved-to-Git work. Changes since this review block restore.",
-                review.changes.len()-review.extras)));
-            if review.extras > 0 {
-                let include = review.remove;
-                body = body.child(
-                    line()
-                        .flex_wrap()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(if include {
-                                    t.block_failure
-                                } else {
-                                    t.text_muted
-                                })
-                                .child(format!(
-                                    "{} files not in checkpoint · {}",
-                                    review.extras,
-                                    if include { "will be removed" } else { "kept" }
-                                )),
-                        )
-                        .child(
-                            Button::new("history-extras")
-                                .small()
-                                .disabled(self.busy)
-                                .label(if include {
-                                    "Keep extra files"
-                                } else {
-                                    "Also remove extra files"
-                                })
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    if let Some(r) = &mut view.review {
-                                        r.remove = !include;
+            body = body.child(div().text_color(t.text_secondary).child(
+                "Restoring overwrites selected changes, including uncommitted work. Extra files are kept unless selected for removal. Compare a file to choose individual hunks."
+            ));
+            if review.changes.len() > 1 {
+                let mut controls = line().flex_wrap();
+                for (include, label) in [(false, "Clear selection"), (true, "Select saved files")] {
+                    controls = controls.child(
+                        Button::new(label)
+                            .small()
+                            .ghost()
+                            .disabled(self.busy)
+                            .label(label)
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let Some(r) = &mut view.review else { return };
+                                for (pick, change) in r.picks.iter_mut().zip(r.changes.iter()) {
+                                    *pick = if include && change.to.is_some() {
+                                        Pick::Whole
+                                    } else {
+                                        Pick::Keep
+                                    };
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+                let extras = review
+                    .changes
+                    .iter()
+                    .zip(&review.picks)
+                    .filter(|(c, _)| c.to.is_none());
+                let total = extras.clone().count();
+                if total > 0 {
+                    let selected = extras
+                        .filter(|(_, pick)| !matches!(pick, Pick::Keep))
+                        .count();
+                    controls = controls.child(
+                        Button::new("history-extras")
+                            .small()
+                            .ghost()
+                            .disabled(self.busy)
+                            .label(if selected > 0 {
+                                format!("Keep extras · {selected} marked for removal")
+                            } else {
+                                format!("Remove all {total} extra files")
+                            })
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let Some(r) = &mut view.review else { return };
+                                for (pick, change) in r.picks.iter_mut().zip(r.changes.iter()) {
+                                    if change.to.is_none() {
+                                        *pick = if selected > 0 {
+                                            Pick::Keep
+                                        } else {
+                                            Pick::Whole
+                                        };
                                     }
-                                    cx.notify();
-                                })),
-                        ),
-                );
+                                }
+                                cx.notify();
+                            })),
+                    );
+                }
+                body = body.child(controls);
             }
         }
         for (i, change) in review
@@ -745,7 +817,8 @@ impl History {
             .skip(self.page * PAGE)
             .take(PAGE)
         {
-            let keep = change.to.is_none() && !review.remove;
+            let pick = &review.picks[i];
+            let keep = matches!(pick, Pick::Keep);
             let open = review.detail.as_ref().is_some_and(|(n, _)| *n == i);
             body = body.child(
                 line()
@@ -761,7 +834,11 @@ impl History {
                             } else {
                                 t.link
                             })
-                            .child(if keep { "Keep" } else { change.action() }),
+                            .child(match pick {
+                                Pick::Keep => "Keep",
+                                Pick::Whole => change.action(),
+                                Pick::Partial(..) => "Partial",
+                            }),
                     )
                     .child(
                         div()
@@ -769,6 +846,26 @@ impl History {
                             .flex_1()
                             .child(change.path.display().to_string()),
                     )
+                    .when(!review.conflict, |row| {
+                        row.child(
+                            Button::new(("history-select", i))
+                                .small()
+                                .ghost()
+                                .disabled(self.busy)
+                                .label(if !keep {
+                                    "Exclude file"
+                                } else if change.to.is_none() {
+                                    "Remove file"
+                                } else {
+                                    "Include file"
+                                })
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let Some(r) = &mut view.review else { return };
+                                    r.picks[i] = if keep { Pick::Whole } else { Pick::Keep };
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when(review.changes.len() > 1, |row| {
                         row.child(
                             Button::new(("history-inspect", i))
@@ -798,7 +895,64 @@ impl History {
                     }),
             );
             if open {
-                body = body.child(preview(&review.detail.as_ref().unwrap().1, t, false));
+                let detail = &review.detail.as_ref().unwrap().1;
+                let n = detail.hunks.len();
+                if n > 1 {
+                    let at = detail.index;
+                    let mut controls = line().flex_wrap();
+                    for (label, index) in [
+                        ("Previous hunk", at.checked_sub(1)),
+                        ("Next hunk", (at + 1 < n).then_some(at + 1)),
+                    ] {
+                        controls = controls.child(
+                            Button::new(label)
+                                .small()
+                                .ghost()
+                                .disabled(self.busy || index.is_none())
+                                .label(label)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let Some(r) = &mut view.review else { return };
+                                    if let Some((file, detail)) = &mut r.detail
+                                        && *file == i
+                                        && let Some(index) = index
+                                    {
+                                        detail.show(&r.changes[i], index);
+                                        cx.notify();
+                                    }
+                                })),
+                        );
+                    }
+                    controls = controls.child(format!("{} / {n}", at + 1));
+                    if !review.conflict {
+                        let included = pick.includes(at);
+                        let count = match pick {
+                            Pick::Keep => 0,
+                            Pick::Whole => n,
+                            Pick::Partial(_, flags) => flags.iter().filter(|&&v| v).count(),
+                        };
+                        controls = controls.child(format!("· {count} selected")).child(
+                            Button::new("history-hunk-toggle")
+                                .small()
+                                .disabled(self.busy)
+                                .label(if included {
+                                    "Exclude hunk"
+                                } else {
+                                    "Include hunk"
+                                })
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    let Some(r) = &mut view.review else { return };
+                                    if let Some((file, detail)) = &r.detail
+                                        && *file == i
+                                    {
+                                        r.picks[i].toggle(&detail.hunks, at);
+                                        cx.notify();
+                                    }
+                                })),
+                        );
+                    }
+                    body = body.child(controls);
+                }
+                body = body.child(preview(detail, t, false));
             }
         }
         if review.changes.is_empty()
@@ -860,7 +1014,11 @@ impl Render for History {
         let t = *crate::theme::active_tokens(cx);
         let mut header = line().flex_wrap();
         let (body, len) = if let Some(review) = &self.review {
-            let count = review.changes.len() - if review.remove { 0 } else { review.extras };
+            let count = review
+                .picks
+                .iter()
+                .filter(|p| !matches!(p, Pick::Keep))
+                .count();
             header = header
                 .child(
                     Button::new("history-back")
