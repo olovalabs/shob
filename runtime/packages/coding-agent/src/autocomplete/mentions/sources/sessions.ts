@@ -5,7 +5,7 @@
  * sessions and prompt text in the background, then matches from memory.
  */
 import * as fs from "node:fs";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import {
 	isEmptySession,
 	listIndexedSessions,

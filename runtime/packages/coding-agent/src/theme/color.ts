@@ -3,7 +3,7 @@
  * resolution needs (defaults, luminance, palette slots).
  */
 import { colorLuma, hexToOklch, hueDistance, paletteToRgb, rgbToHex } from "@shob/utils/color";
-import type { TerminalCapabilities } from "../driver/contract";
+import type { ThemeCapabilities } from "./runtime";
 import type { ColorValue } from "./schema";
 
 /** How many colors the terminal shows: 24-bit, the xterm 256 palette, or the 16 ANSI colors. */
@@ -14,7 +14,7 @@ export const BG_DEFAULT = "\x1b[49m";
 export const UNDERLINE_COLOR_DEFAULT = "\x1b[59m";
 
 /** Depth of a terminal the driver probed. */
-export function depthOf(capabilities: Pick<TerminalCapabilities, "truecolor" | "colors">): ColorDepth {
+export function depthOf(capabilities: Pick<ThemeCapabilities, "truecolor" | "colors">): ColorDepth {
 	if (capabilities.truecolor || capabilities.colors > 256) return "truecolor";
 	return capabilities.colors >= 256 ? "256" : "16";
 }

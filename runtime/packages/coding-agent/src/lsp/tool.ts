@@ -127,8 +127,8 @@ import { runWorkspaceDiagnostics } from "./workspace-diagnostics";
 
 import { cfgToolsMaxTimeout } from "../tools/settings";
 import { cfgLspRequestTimeout, cfgOperatorLspSources, cfgOperatorLspWorkspaceDiagnostics } from "./settings";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
-import { type Theme } from "@shob/text-ui/theme/contract";
+import { currentTheme } from "../theme/runtime";
+import { type Theme } from "../theme/contract";
 
 const MAX_RENAME_PAIRS = 1000;
 

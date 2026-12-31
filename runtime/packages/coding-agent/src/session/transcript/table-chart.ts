@@ -9,7 +9,7 @@
  * follows theme switches like the prose around it.
  */
 import { logger } from "@shob/utils";
-import { lexMarkdown, linkDefinitions, type Token, type Tokens } from "@shob/text-ui/text/markdown/lexer";
+import { lexMarkdown, linkDefinitions, type Token, type Tokens } from "../../text/markdown/lexer";
 import { buildChart, type ChartPlan, planChart, shouldJudge, worthCharting } from "../../auto-graph/chart-plan";
 import { renderChartSvg } from "../../auto-graph/chart-svg";
 import { analyzeTable, type TableAnalysis } from "../../auto-graph/table-data";

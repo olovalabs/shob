@@ -1,4 +1,4 @@
-import { hasMultiplexerSession } from "@shob/text-ui/driver/mux/detect";
+import { hasMultiplexerSession } from "../../terminal-metadata/multiplexer";
 import { launchError, oneLineId, runStep } from "./shared";
 import type {
 	SupportedMultiplexerCapabilities,

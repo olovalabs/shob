@@ -10,7 +10,7 @@
  */
 import * as path from "node:path";
 import type { TspTone } from "@shob/wire";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import { agentMesh } from "../../../irc/mesh";
 import type { MeshPeer } from "../../../irc/mesh-protocol";
 import type { AgentStatus } from "../../../registry/agent-registry";

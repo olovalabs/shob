@@ -4,8 +4,8 @@
  * reactive caller, so hints re-render when the symbol preset changes.
  */
 import type { TspSpan } from "@shob/wire";
-import type { Theme } from "@shob/text-ui/theme/contract";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import type { Theme } from "../../theme/contract";
+import { currentTheme } from "../../theme/runtime";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import { getKeybindings, type KeybindingsManager } from "../../config/keybindings/keybindings";
 import { canonicalKeyId } from "../../config/keybindings/key-id";
@@ -18,7 +18,7 @@ import {
 	type KeyStyle,
 	kbdKeys,
 	keyHintPlatform,
-} from "@shob/text-ui/theme/keys";
+} from "../../theme/keys";
 
 /** The active theme's glyphs, overrides included, on the key-hint platform. */
 export function activeKeyStyle(): KeyStyle {

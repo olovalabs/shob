@@ -9,7 +9,7 @@
  */
 import * as vcs from "@shob/natives/vcs";
 import type { VcsGitRepo } from "@shob/natives";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import { listGitTags } from "../../../internal-urls/git-protocol";
 import { FuzzyQuery, FuzzyText } from "../../../utils/fuzzy";
 import {

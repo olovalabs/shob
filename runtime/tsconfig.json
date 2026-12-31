@@ -59,9 +59,6 @@
 			"path": "./packages/stats/tsconfig.client.json"
 		},
 		{
-			"path": "./packages/tui"
-		},
-		{
 			"path": "./packages/typescript-edit-benchmark"
 		},
 		{

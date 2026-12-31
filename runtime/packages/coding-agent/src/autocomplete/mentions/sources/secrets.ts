@@ -1,4 +1,4 @@
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import { numberedChipLabel } from "../../../atoms/format";
 import type { StoredSecretMeta } from "../../../secrets/store";
 import {

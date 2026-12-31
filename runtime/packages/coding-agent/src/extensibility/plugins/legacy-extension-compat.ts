@@ -883,20 +883,13 @@ const LEGACY_PACKAGE_NAMES: Readonly<Record<string, string>> = {
 	"pi-catalog": "catalog",
 	"pi-coding-agent": "coding-agent",
 	"pi-natives": "natives",
-	"pi-tui": "text-ui",
 	"pi-utils": "utils",
 	"omptype": "types",
 };
 const PI_PACKAGE_NAMES = [...Object.keys(LEGACY_PACKAGE_NAMES), ...Object.values(LEGACY_PACKAGE_NAMES)];
 
-/**
- * Upstream pi-tui under a foreign scope: its component API is gone (`@shob/text-ui` is the
- * reactive rewrite), so an extension importing it cannot load. {@link assertNoPiTuiImport} names
- * the replacement instead of aliasing the import onto a package with another API.
- */
-const PI_TUI_SPECIFIER = new RegExp(
-	`^@(?:${PI_SCOPE_ALIASES.filter(scope => scope !== "oh-my-pi").join("|")})/pi-tui(?:/.*)?$`,
-);
+/** Removed renderer packages, including historical scopes and subpaths. */
+const PI_TUI_SPECIFIER = new RegExp(`^@(?:${[...PI_SCOPE_ALIASES, "shob"].join("|")})/(pi-tui|text-ui)(/.*)?$`);
 
 export class PiTuiImportError extends Error {
 	constructor(
@@ -904,32 +897,22 @@ export class PiTuiImportError extends Error {
 		readonly importerPath: string,
 	) {
 		super(
-			`${importerPath} imports "${specifier}". Shob provides text and theme helpers, not a terminal renderer.`,
+			`${importerPath} imports "${specifier}". Shob no longer provides the text-ui or pi-tui terminal renderer API; use coding-agent text and theme helpers instead.`,
 		);
 		this.name = "PiTuiImportError";
 	}
 }
 
-/** Throw {@link PiTuiImportError} when `specifier` names upstream pi-tui. */
+/** Reject renderer imports while retaining the explicit historical non-UI helper remaps. */
 function assertNoPiTuiImport(specifier: string, importerPath: string): void {
-	if (specifier === "@shob/text-ui" || specifier === "@oh-my-pi/pi-tui" || PI_TUI_SPECIFIER.test(specifier)) {
+	const match = PI_TUI_SPECIFIER.exec(specifier);
+	if (match && !(match[1] === "pi-tui" && PI_SUBPATH_REMAPS.has(`pi-tui${match[2] ?? ""}`))) {
 		throw new PiTuiImportError(specifier, importerPath);
 	}
 }
 
-const HOST_PI_TUI_SUBPATH_PREFIX = `${CANONICAL_PI_SCOPE}/text-ui/`;
-
-/**
- * Throw {@link PiTuiImportError} when the host failed to resolve `remappedSpecifier`, an
- * `@shob/text-ui` subpath. Falling through to the extension's own resolution would load an
- * alternate (old-API) pi-tui copy or surface a raw resolver error naming an unrelated package.
- */
-function assertHostPiTuiSubpathResolved(remappedSpecifier: string, specifier: string, importerPath: string): void {
-	if (remappedSpecifier.startsWith(HOST_PI_TUI_SUBPATH_PREFIX)) throw new PiTuiImportError(specifier, importerPath);
-}
-
 const PI_SCOPE_ALTERNATION = [...PI_SCOPE_ALIASES, "shob"].join("|");
-const PI_PACKAGE_ALTERNATION = PI_PACKAGE_NAMES.join("|");
+const PI_PACKAGE_ALTERNATION = [...PI_PACKAGE_NAMES, "pi-tui", "text-ui"].join("|");
 
 // Upstream `@mariozechner/*` packages exposed a few subpaths at the package
 // root that we relocated under a different folder. Each entry rewrites
@@ -1095,7 +1078,7 @@ const LEGACY_PI_CODING_AGENT_SHIM_PATH = USE_BUNDLED_PI_MODULES
 
 // Package-root overrides. Shim entries (`pi-ai`, `pi-coding-agent`)
 // always replace the canonical surface so legacy helpers stay reachable. The
-// other bundled host packages (`pi-agent-core`, `pi-natives`, `pi-tui`, `pi-utils`) are
+// other bundled host packages (`pi-agent-core`, `pi-natives`, `pi-utils`) are
 // added in compiled binaries and npm bundles to route extensions onto the
 // in-process module instance — in dev / source-link / source SDK mode the
 // canonical specifier resolves cleanly through `Bun.resolveSync`; hardcoding a
@@ -1187,6 +1170,9 @@ function remapLegacyPiSpecifier(specifier: string): string | null {
 	}
 	const rest = specifier.slice(slashIdx + 1);
 	const remappedSubpath = remapLegacyPiSubpath(rest);
+	if (PI_TUI_SPECIFIER.test(specifier) && remappedSubpath === rest) {
+		return null;
+	}
 	const slash = remappedSubpath.indexOf("/");
 	const pkg = slash === -1 ? remappedSubpath : remappedSubpath.slice(0, slash);
 	const subpath = slash === -1 ? "" : remappedSubpath.slice(slash);
@@ -1275,7 +1261,6 @@ async function rewriteLegacyExtensionSource(
 			} catch {
 				// Compiled fallback may be absent from a malformed build. Continue to
 				// the extension's on-disk peer dependency resolution below.
-				assertHostPiTuiSubpathResolved(remappedSpecifier, specifier, importerPath);
 			}
 		}
 		if (!replacement && TYPEBOX_SHIM_PATH && (specifier === "typebox" || specifier === "@sinclair/typebox")) {
@@ -1303,7 +1288,7 @@ async function rewriteLegacyExtensionSource(
 	replacements.push(...(await collectExtensionSpecifierReplacements(references, importerPath, false, sources)));
 	return applySourceEdits(source, [
 		...replacements.map(toSpecifierEdit),
-		...jsxImportSourceEdits(analysis.jsxImportSources),
+		...jsxImportSourceEdits(analysis.jsxImportSources, importerPath),
 	]);
 }
 
@@ -1314,9 +1299,10 @@ async function rewriteLegacyExtensionSource(
  * A bundled virtual specifier keeps resolving with the suffix appended; source mode needs no
  * edit because `installLegacyPiSpecifierShim()` still resolves the injected import there.
  */
-function jsxImportSourceEdits(pragmas: readonly JsxImportSourcePragma[]): SourceEdit[] {
+function jsxImportSourceEdits(pragmas: readonly JsxImportSourcePragma[], importerPath: string): SourceEdit[] {
 	const edits: SourceEdit[] = [];
 	for (const pragma of pragmas) {
+		assertNoPiTuiImport(pragma.specifier, importerPath);
 		const remappedSpecifier = remapLegacyPiSpecifier(pragma.specifier);
 		const host = remappedSpecifier ? legacyPiPackageRootOverrides[remappedSpecifier] : undefined;
 		if (host && isBundledVirtualSpecifier(host)) {
@@ -2107,6 +2093,7 @@ async function resolveExtensionCommonJsRequire(
 	importerPath: string,
 	sources?: ExtensionGraphSources,
 ): Promise<string | null> {
+	assertNoPiTuiImport(specifier, importerPath);
 	if (specifier.startsWith(".")) {
 		return sources
 			? sources.resolveRelativeRequire(specifier, importerPath)
@@ -2120,7 +2107,6 @@ async function resolveExtensionCommonJsRequire(
 		} catch {
 			// A malformed compiled registry can still fall through to an
 			// extension-installed legacy peer dependency.
-			assertHostPiTuiSubpathResolved(remappedSpecifier, specifier, importerPath);
 		}
 		if (resolved) {
 			if (isBundledVirtualSpecifier(resolved)) {
@@ -2487,6 +2473,9 @@ async function collectExtensionModules(
 			commonJsGraphModulePaths.add(file);
 		}
 		const dir = path.dirname(file);
+		for (const pragma of analysis.jsxImportSources) {
+			assertNoPiTuiImport(pragma.specifier, file);
+		}
 		const references = analysis.references;
 		for (const reference of references) {
 			const specifier = reference.specifier;
@@ -2981,6 +2970,7 @@ function getLoader(path: string): "js" | "jsx" | "ts" | "tsx" {
 let isResolvingLegacyPiSpecifier = false;
 
 function resolveLegacyPiSpecifier(args: { path: string; importer: string }): LegacyPiResolveResult | undefined {
+	assertNoPiTuiImport(args.path, args.importer);
 	// A nested call comes from our own `Bun.resolveSync`: decline so Bun resolves
 	// natively from the directory that call chose (the host location first, so
 	// canonical imports keep landing on the host copy, not a plugin-local one).

@@ -12,7 +12,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fuzzyFind } from "@shob/natives";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import { isOsJunkName } from "../../os-junk";
 import { subsequenceMatch } from "../../tokens";
 import {

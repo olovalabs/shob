@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import type { MultiplexerId } from "@shob/text-ui/driver/mux/detect";
+import type { MultiplexerId } from "../../terminal-metadata/multiplexer";
 import { terminalLaunchCapabilities } from "./providers";
 import { launchError } from "./shared";
 import {

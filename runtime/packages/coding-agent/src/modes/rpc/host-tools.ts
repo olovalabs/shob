@@ -11,7 +11,7 @@ import type {
 	RpcHostToolResult,
 	RpcHostToolUpdate,
 } from "./rpc-types";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { Theme } from "../../theme/contract";
 
 type RpcHostToolOutput = (frame: RpcHostToolCallRequest | RpcHostToolCancelRequest) => void;
 

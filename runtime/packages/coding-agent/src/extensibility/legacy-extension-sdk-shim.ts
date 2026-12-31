@@ -32,9 +32,9 @@ import {
 import { type AuthCredential, SqliteAuthCredentialStore, type TSchema } from "@shob/ai";
 import { unlockedCredentialCipher } from "@shob/ai/auth/credential-cipher";
 import { piEscapeRegexLiteral, piJoinPath } from "@shob/ai/providers/cursor-pi-args";
-import { highlightCode as highlightWithTheme } from "@shob/text-ui/text/highlight";
-import { wrap } from "@shob/text-ui/text/width";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { highlightCode as highlightWithTheme } from "../text/highlight";
+import { wrap } from "../text/width";
+import { currentTheme } from "../theme/runtime";
 import type { ExtensionRows } from "./extensions/render-types";
 import type { Keybinding } from "../config/keybindings/app-keybindings";
 import { getKeybindings } from "../config/keybindings/keybindings";

@@ -1,4 +1,4 @@
-import type { SymbolSet } from "@shob/text-ui/theme/contract";
+import type { SymbolSet } from "../../../theme/contract";
 
 /** What the tree reads off a job. */
 export interface JobTreeJob {

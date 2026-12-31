@@ -14,7 +14,7 @@ import {
 	type SymbolKind,
 	type WorkspaceEdit,
 } from "./types";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../theme/runtime";
 import { uriToFile } from "./uri";
 
 export { detectLanguageId } from "../utils/lang-from-path";

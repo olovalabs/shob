@@ -98,7 +98,7 @@ export function flattenLine(text: string): string {
 
 /**
  * Truncate a string to maxLen characters, appending an ellipsis if truncated.
- * For display-width-aware truncation (terminals), use `truncate` from @shob/text-ui/text/width.
+ * Display-width-aware truncation belongs to the consumer's text formatting layer.
  */
 export function truncate(str: string, maxLen: number, ellipsis = "…"): string {
 	if (str.length <= maxLen) return str;

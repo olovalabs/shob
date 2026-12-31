@@ -9,7 +9,7 @@ import {
 	parseBlobRef as parseCanonicalBlobRef,
 } from "@shob/ai/utils/blob-ref";
 import { isEexist, isEnoent, logger, Snowflake } from "@shob/utils";
-import type { BlobFiles } from "@shob/text-ui/native/blobs";
+import type { BlobFiles } from "./blob-registry";
 import type { LazyFrameData } from "@shob/snapcompact";
 
 export { BLOB_HASH_RE, isBlobRef };

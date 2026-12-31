@@ -14,8 +14,8 @@ import agentUserPrompt from "./prompts/session-user.md" with { type: "text" };
 import agentSystemPrompt from "./prompts/system.md" with { type: "text" };
 import type { CommitAgentState } from "./state";
 import { createCommitTools } from "./tools";
-import { renderMarkdown } from "@shob/text-ui/text/markdown/render";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { renderMarkdown } from "../../text/markdown/render";
+import { currentTheme } from "../../theme/runtime";
 
 export interface CommitAgentInput {
 	cwd: string;

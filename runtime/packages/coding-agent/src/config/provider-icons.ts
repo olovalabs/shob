@@ -6,8 +6,8 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { providerLogo } from "@shob/catalog/compat/auth";
-import { signal } from "@shob/text-ui/reactive";
-import { registerBlob } from "@shob/text-ui/native/blobs";
+import { signal } from "../utils/reactive";
+import { registerBlob } from "../session/blob-registry";
 import { expandTilde, isEnoent, logger } from "@shob/utils";
 import { isMap, isScalar, parseDocument } from "yaml";
 import { writeFileAtomically } from "../utils/atomic-file";

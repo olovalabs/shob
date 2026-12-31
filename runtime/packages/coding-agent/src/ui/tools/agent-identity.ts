@@ -20,8 +20,8 @@
  * fills what remains.
  */
 import { hexToOklch, oklabDistance, oklchCusp, oklchToHex, relativeLuminance } from "@shob/utils";
-import { fgSgr } from "@shob/text-ui/theme/color";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import { fgSgr } from "../../theme/color";
+import type { Theme } from "../../theme/contract";
 import { type AgentHubRegistry, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { accentAtHue, DARK_MAX_LIGHTNESS, isHueClear, majorThemeHues } from "../theme/accent-hue";
 

@@ -1,4 +1,4 @@
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../theme/runtime";
 import { extensionTheme } from "./theme";
 import type { ExtensionUIContext } from "./types";
 

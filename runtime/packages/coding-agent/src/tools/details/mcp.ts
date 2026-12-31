@@ -1,7 +1,7 @@
 import { flattenLine, sanitizeText } from "@shob/utils";
 import type { MCPProgress } from "../mcp-progress";
 import type { OutputMeta } from "../output-meta-format";
-import { visibleWidth } from "@shob/text-ui/text/width";
+import { visibleWidth } from "../../text/width";
 import { shortenEmbeddedPaths } from "../../utils/render-utils";
 import { truncateToWidth } from "../../utils/text-width";
 

@@ -13,7 +13,7 @@
  */
 import type { TspTone } from "@shob/wire";
 import * as vcs from "@shob/natives/vcs";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../../theme/runtime";
 import { tryResolveCurrentRepo } from "../../../tools/gh-common";
 import {
 	type ForgeIndexEntry,

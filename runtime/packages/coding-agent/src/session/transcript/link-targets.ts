@@ -4,7 +4,7 @@
  * synchronous transcript rebuilds reuse them.
  */
 import type { AssistantMessage, TextContent } from "@shob/ai";
-import { lexMarkdown, walkMarkdownTokens } from "@shob/text-ui/text/markdown/lexer";
+import { lexMarkdown, walkMarkdownTokens } from "../../text/markdown/lexer";
 
 /** What resolving and caching links needs from the interactive host. */
 export interface LinkTargetHost {

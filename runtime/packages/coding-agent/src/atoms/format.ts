@@ -1,5 +1,5 @@
-import { replaceTabs } from "@shob/text-ui/text/width";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { replaceTabs } from "../text/width";
+import { currentTheme } from "../theme/runtime";
 import {
 	flattenRichText,
 	type RichText,

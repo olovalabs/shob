@@ -150,8 +150,8 @@ import type {
 	RpcSessionState,
 	RpcSubagentSubscriptionLevel,
 } from "./rpc-types";
-import type { Theme } from "@shob/text-ui/theme/contract";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import type { Theme } from "../../theme/contract";
+import { currentTheme } from "../../theme/runtime";
 import type { ExtensionTheme } from "../../extensibility/extensions/render-types";
 import { extensionTheme } from "../../extensibility/extensions/theme";
 

@@ -24,7 +24,6 @@ const BUNDLED_PACKAGES: readonly BundledPackage[] = [
 	{ dir: "catalog", identifier: "PiCatalog", rootWildcard: "flat" },
 	{ dir: "coding-agent", identifier: "PiCodingAgent", rootShim: "legacy-extension-sdk-shim.ts" },
 	{ dir: "natives", identifier: "PiNatives" },
-	{ dir: "tui", identifier: "PiText" },
 	{ dir: "utils", identifier: "PiUtils", rootWildcard: "flat" },
 	{ dir: "types", identifier: "OmpType", rootWildcard: "flat" },
 ];

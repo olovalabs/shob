@@ -12,7 +12,7 @@ import {
 import type { ModelRegistry } from "./model-registry";
 import type { Settings } from "./settings";
 import { cfgCycleOrder, cfgModelTags } from "./model-settings";
-import { isForegroundKey } from "@shob/text-ui/theme/schema";
+import { isForegroundKey } from "../theme/schema";
 import type { ModelBrowserRoleInfo } from "../modes/view-model/overlays/model-browser";
 
 /** Canonical prefix for a configured model role selector. */

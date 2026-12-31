@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@shob/agent-core";
 import type { ToolCall } from "@shob/ai";
-import { isDirective, lexMarkdown } from "@shob/text-ui/text/markdown/lexer";
+import { isDirective, lexMarkdown } from "../../../text/markdown/lexer";
 import type { Token, Tokens } from "@shob/utils/marked";
 
 /** A runnable command found in the transcript. */

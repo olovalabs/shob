@@ -26,7 +26,7 @@ import type {
 	UserMessage,
 } from "@shob/ai";
 import { editDiffString } from "@shob/natives";
-import { compactDiffText, parseUnifiedDiff } from "@shob/text-ui/text/diff";
+import { compactDiffText, parseUnifiedDiff } from "../text/diff";
 import { isRecord } from "@shob/utils";
 import { INTENT_FIELD, type TspDiffHunk } from "@shob/wire";
 import { normalizeToLF } from "../edit/normalize";

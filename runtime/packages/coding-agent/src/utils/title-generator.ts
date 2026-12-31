@@ -22,7 +22,7 @@ import titleSystemPrompt from "../prompts/system/title-system.md" with { type: "
 import { cfgRetryModelFallback } from "../session/settings";
 import { isLowSignalTitleInput, isNoTitleSentinel, normalizeGeneratedTitle } from "../tiny/text";
 import { tinyTitleClient } from "../tiny/title-client";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../theme/runtime";
 import { formatTitleUserMessage } from "../tiny/message-preproc";
 
 const TITLE_SYSTEM_PROMPT = prompt.render(titleSystemPrompt);

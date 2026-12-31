@@ -1,4 +1,4 @@
-import { unicodeCompactionGlyphs } from "@shob/text-ui/theme/compaction-symbols";
+import { unicodeCompactionGlyphs } from "../../theme/compaction-symbols";
 
 /** Human-readable exports must not depend on the terminal's font or theme. */
 export const portableCompactionSymbols = {

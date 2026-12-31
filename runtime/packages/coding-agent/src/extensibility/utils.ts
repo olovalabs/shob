@@ -4,7 +4,7 @@ import { extractUriScheme } from "../internal-urls/parse";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { expandPath } from "../tools/path-utils";
 import type { HookUIContext } from "./hooks/types";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../theme/runtime";
 import { extensionTheme } from "./extensions/theme";
 
 /**

@@ -2,7 +2,7 @@
  * The resolved keymap: every action's default chords, overridden action by
  * action by the user's `keybindings.yml`, matched against pi-tui key events.
  */
-import type { KeyEvent } from "@shob/text-ui";
+import type { KeyEvent } from "../../extensibility/extensions/ui-contracts";
 import { getAgentDir } from "@shob/utils/dirs";
 import { KEYBINDINGS, type Keybinding } from "./app-keybindings";
 import {

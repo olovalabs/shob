@@ -7,8 +7,7 @@
 import * as fs from "node:fs";
 import { pollFile } from "@shob/natives/file-poll";
 import { errorMessage, logger } from "@shob/utils";
-import type { TerminalCapabilities } from "../driver/contract";
-import { type Accessor, signal } from "../reactive";
+import { type Accessor, signal } from "../utils/reactive";
 import { type ColorDepth, depthOf } from "./color";
 import { CONSERVATIVE_EMOJI, type EmojiSupport } from "./contract";
 import DARK from "./data/dark.json" with { type: "json" };
@@ -27,10 +26,14 @@ export function setCurrentTheme(theme: ResolvedTheme): void {
 }
 
 /** Terminal capabilities the theme follows: color support, the background's appearance, emoji and underline drawing. */
-export type ThemeCapabilities = Pick<
-	TerminalCapabilities,
-	"truecolor" | "colors" | "dark" | "emoji" | "styledUnderlines" | "italics"
->;
+export interface ThemeCapabilities {
+	readonly truecolor: boolean;
+	readonly colors: 16 | 256 | 16_777_216;
+	readonly dark: boolean;
+	readonly emoji: EmojiSupport;
+	readonly styledUnderlines: boolean;
+	readonly italics: boolean;
+}
 
 /** Theme settings the controller reads. */
 export interface ThemeSettings {

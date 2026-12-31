@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@shob/agent-core";
 import type { AssistantMessage } from "@shob/ai";
-import { normalizeLineEndings, shortenHomeIn } from "@shob/text-ui/text/sanitize";
+import { normalizeLineEndings, shortenHomeIn } from "../../text/sanitize";
 import { flattenLine, sanitizeText } from "@shob/utils";
 import { LIVE_MODEL } from "../../live/protocol";
 import { previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";

@@ -10,7 +10,7 @@ import {
 } from "@shob/agent-core";
 import type { ComputerSafetyCheck, Static, TSchema, UserContentBlock } from "@shob/ai";
 import { prompt, sanitizeText, untilAborted, toError } from "@shob/utils";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { Theme } from "../../theme/contract";
 import { extensionTheme } from "./theme";
 import nativeDelegationTemplate from "../../prompts/tools/native-delegation.md" with { type: "text" };
 import {

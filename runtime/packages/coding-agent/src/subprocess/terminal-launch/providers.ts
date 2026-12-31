@@ -1,4 +1,4 @@
-import type { MultiplexerId } from "@shob/text-ui/driver/mux/detect";
+import type { MultiplexerId } from "../../terminal-metadata/multiplexer";
 import { cmuxLaunchProvider } from "./cmux";
 import { herdrLaunchProvider } from "./herdr";
 import { orcaLaunchProvider } from "./orca";

@@ -13,7 +13,6 @@
 			"packages/types",
 			"packages/snapcompact",
 			"packages/stats",
-			"packages/tui",
 			"packages/utils",
 			"packages/wire"
 		],
@@ -26,7 +25,6 @@
 			"@shob/catalog": "19.8.4",
 			"@shob/memory": "19.8.4",
 			"@shob/natives": "19.8.4",
-			"@shob/text-ui": "19.8.4",
 			"@shob/utils": "19.8.4",
 			"@shob/wire": "19.8.4",
 			"@shob/snapcompact": "19.8.4",

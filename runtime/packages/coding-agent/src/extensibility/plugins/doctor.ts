@@ -1,6 +1,6 @@
 import { $which } from "@shob/utils";
 import type { DoctorCheck } from "./types";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../../theme/runtime";
 
 export async function runDoctorChecks(): Promise<DoctorCheck[]> {
 	const checks: DoctorCheck[] = [];

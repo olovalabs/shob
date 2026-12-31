@@ -1,6 +1,6 @@
 import type { AssistantMessage } from "@shob/ai";
-import type { JSXNode } from "@shob/text-ui";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { JSXNode } from "./ui-contracts";
+import type { Theme } from "../../theme/contract";
 import type { TspText } from "@shob/wire";
 import type { TodoItem } from "../../tools/details/todo";
 import type {
@@ -27,8 +27,8 @@ export interface ExtensionRows {
 }
 
 /**
- * What extension renderers and custom UI return: pi-tui nodes (JSX via `@shob/text-ui`, node
- * objects, strings, arrays, accessors) or an {@link ExtensionRows} object.
+ * Extension render results: structural node contracts, strings, arrays, accessors,
+ * or an {@link ExtensionRows} object. The desktop worker has no JSX runtime.
  */
 export type ExtensionRender = JSXNode | ExtensionRows;
 

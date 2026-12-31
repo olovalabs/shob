@@ -1,4 +1,4 @@
-import { hasMultiplexerSession } from "@shob/text-ui/driver/mux/detect";
+import { hasMultiplexerSession } from "../../terminal-metadata/multiplexer";
 import { quotePosixArgvAsciiSafe } from "../../utils/shell-quote";
 import { launchError, nestedString, parseJson, runStep } from "./shared";
 import type {

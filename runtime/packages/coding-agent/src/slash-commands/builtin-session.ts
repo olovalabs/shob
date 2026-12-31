@@ -36,7 +36,7 @@ import { launchStatsDashboard, parseStatsDashboardArgs, type StatsDashboardArgs 
 import { handleTodoAcp } from "./helpers/todo";
 import { buildUsageReportText } from "./helpers/usage-report";
 import type { SlashCommandRuntime, SlashCommandSpec } from "./types";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../theme/runtime";
 
 const SESSION_INPUT_HINT = "[info|delete|pin [account]|unpin]";
 const SESSION_USAGE = `Usage: /session ${SESSION_INPUT_HINT}`;

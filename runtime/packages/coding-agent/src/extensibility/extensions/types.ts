@@ -79,9 +79,9 @@ import type {
 	UserMessage,
 } from "@shob/ai";
 import type { OAuthCredentials, OAuthLoginCallbacks } from "@shob/ai/oauth/types";
-import type { KeyEvent } from "@shob/text-ui";
+import type { KeyEvent } from "./ui-contracts";
 type MouseTracking = "off" | "click" | "drag" | "any";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { Theme } from "../../theme/contract";
 import type { Keybinding } from "../../config/keybindings/app-keybindings";
 import type { AutocompleteItem, AutocompleteProvider } from "../../autocomplete/autocomplete";
 import type { KeyId } from "../../config/keybindings/key-id";

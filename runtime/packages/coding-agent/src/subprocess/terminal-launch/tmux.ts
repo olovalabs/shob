@@ -1,4 +1,4 @@
-import { hasMultiplexerSession } from "@shob/text-ui/driver/mux/detect";
+import { hasMultiplexerSession } from "../../terminal-metadata/multiplexer";
 import { quotePosixArgv } from "../../utils/shell-quote";
 import { launchError, oneLineId, runStep } from "./shared";
 import type { SupportedMultiplexerCapabilities, TerminalLaunchBackend, TerminalLaunchProvider } from "./types";

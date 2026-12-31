@@ -1,4 +1,4 @@
-import type { KeyEvent } from "@shob/text-ui";
+import type { KeyEvent } from "../../extensibility/extensions/ui-contracts";
 
 /** Consecutive mechanical (fast + steady) deltas that confirm a configured key is held and start
  *  recording. Needs a sustained metronomic cadence, so jittery typing and deliberate taps never

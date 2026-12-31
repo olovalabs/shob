@@ -1,6 +1,6 @@
 /** Environment-derived color and symbol settings for headless exports and extension themes. */
-import type { ThemeCapabilities } from "../../theme/runtime";
-import { type Env, isSsh } from "../mux/detect";
+import type { ThemeCapabilities } from "../theme/runtime";
+import { type Env, isSsh } from "./multiplexer";
 import { emojiSupportFor, type TerminalId, TERMINAL_PROFILES } from "./identity";
 
 /** Whether the background is dark according to `COLORFGBG` (`fg;bg`), or null when it says nothing. */

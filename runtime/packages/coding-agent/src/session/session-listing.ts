@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { Message } from "@shob/ai";
-import { singleLine, stripControl } from "@shob/text-ui/text/sanitize";
+import { singleLine, stripControl } from "../text/sanitize";
 import { titleTextFromSkillPrompt } from "./transcript/skill-title-input";
 import type { SessionListing } from "../modes/view-model/overlays/session-selector";
 import {

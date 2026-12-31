@@ -5,7 +5,7 @@
  */
 import type { Model } from "@shob/ai";
 import { getSupportedEfforts } from "@shob/catalog/model-thinking";
-import { currentTheme } from "@shob/text-ui/theme/runtime";
+import { currentTheme } from "../theme/runtime";
 import {
 	buildSearchAffinity,
 	buildSessionModelScope,

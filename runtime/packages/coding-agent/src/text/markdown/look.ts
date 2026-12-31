@@ -4,7 +4,7 @@
  * surface follows the host's settings. Reactive: a painter that renders
  * Markdown repaints when it changes.
  */
-import { signal } from "../../reactive";
+import { signal } from "../../utils/reactive";
 
 /** Palette hues for headings, emphasis and inline code; mermaid fences as diagrams; code fences as dashed hairlines. */
 export interface MarkdownLook {

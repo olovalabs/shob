@@ -92,7 +92,6 @@
 		"@shob/catalog": "catalog:",
 		"@shob/memory": "catalog:",
 		"@shob/natives": "catalog:",
-		"@shob/text-ui": "catalog:",
 		"@shob/utils": "catalog:",
 		"@shob/wire": "catalog:",
 		"@shob/snapcompact": "catalog:",

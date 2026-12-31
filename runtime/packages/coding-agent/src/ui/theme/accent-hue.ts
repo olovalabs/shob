@@ -4,7 +4,7 @@
  * lightness and chroma to it.
  */
 import { hexToOklch, hueDistance, oklchCusp, oklchToHex, relativeLuminance } from "@shob/utils";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { Theme } from "../../theme/contract";
 
 /** Theme colors a derived hue must not collide with. */
 const MAJOR_COLORS = [

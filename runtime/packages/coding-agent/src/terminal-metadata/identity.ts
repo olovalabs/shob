@@ -2,10 +2,9 @@
  * Terminal identity: which emulator we talk to, from environment variables,
  * and what that emulator is known to support.
  */
-import type { JamoWidth } from "../../text/width";
-import type { EmojiSupport } from "../../theme/contract";
-import type { TerminalIdentity } from "../io";
-import { classifyMultiplexer, type Env, insideMultiplexer, isSsh } from "../mux/detect";
+import type { JamoWidth } from "../text/width";
+import type { EmojiSupport } from "../theme/contract";
+import { classifyMultiplexer, type Env, insideMultiplexer, isSsh } from "./multiplexer";
 
 /** Static facts about one emulator. */
 export interface TerminalProfile {
@@ -278,6 +277,6 @@ export function isTernPane(env: Env): boolean {
  * that started VS Code while no tmux sits between omp and VS Code. SSH is excluded too, because
  * the terminal at the other end is unknown when SSH does not forward its markers.
  */
-export function replaysPromptMarks(identity: Pick<TerminalIdentity, "id" | "ssh">): boolean {
+export function replaysPromptMarks(identity: { readonly id: TerminalId; readonly ssh: boolean }): boolean {
 	return identity.id !== "vscode" && !identity.ssh;
 }

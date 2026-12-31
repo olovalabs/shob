@@ -15,7 +15,7 @@ import type { AgentToolContext } from "@shob/agent-core";
 import { fromJsonSchema, type } from "@shob/types";
 import { untilAborted } from "@shob/utils";
 import { Lexer, type Token } from "@shob/utils/marked";
-import { decodeEntities } from "@shob/text-ui/text/markdown/inline";
+import { decodeEntities } from "../text/markdown/inline";
 import type {
 	ExtensionFormDialogResult,
 	ExtensionFormDismissal,

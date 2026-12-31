@@ -3,7 +3,7 @@ import * as path from "node:path";
 import * as url from "node:url";
 import { extractUriScheme, InternalUrlRouter, parseInternalUrl, type ResolveContext } from "./index";
 import { expandPath } from "../tools/path-utils";
-import { type Location, parseLocation } from "@shob/text-ui/text/markdown/location";
+import { type Location, parseLocation } from "../text/markdown/location";
 import { tryFileUri } from "../utils/file-links";
 
 /**

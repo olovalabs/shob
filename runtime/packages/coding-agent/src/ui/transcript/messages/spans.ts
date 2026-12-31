@@ -3,7 +3,7 @@
  * (`strong`, `em`, `underline`, `strike`, `inverse`, `faint`); colors are a
  * terminal look and are dropped.
  */
-import { sgrParams, tokens } from "@shob/text-ui/text/ansi";
+import { sgrParams, tokens } from "../../../text/ansi";
 import type { TspSpan } from "@shob/wire";
 
 const ATTRIBUTE_TOKENS: Readonly<Record<number, string>> = {

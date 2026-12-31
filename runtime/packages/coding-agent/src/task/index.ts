@@ -85,7 +85,7 @@ import {
 	cfgTaskStructured,
 	perCallModelEnabled,
 } from "./settings";
-import type { Theme } from "@shob/text-ui/theme/contract";
+import type { Theme } from "../theme/contract";
 import { TASK_EFFORTS, type TaskEffort } from "../thinking/levels";
 
 function createUsageTotals(): Usage {
