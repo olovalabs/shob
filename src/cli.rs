@@ -14,9 +14,14 @@ pub(crate) fn verify_shob_runtime(mut args: impl Iterator<Item = String>) -> Res
         }
         Some("rpc") => {
             scratch = tempfile::tempdir().context("Could not isolate the Rust runtime probe")?;
+            let path = scratch.path();
+            #[cfg(unix)]
+            let path = path
+                .canonicalize()
+                .context("Could not resolve the runtime probe directory")?;
             command
                 .args(["rpc", "--model", "bench/fixture", "--session-dir"])
-                .arg(scratch.path());
+                .arg(path);
         }
         _ => anyhow::bail!("Unknown runtime probe"),
     }

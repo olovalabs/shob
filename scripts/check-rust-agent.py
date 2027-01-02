@@ -630,7 +630,7 @@ if __name__ == "__main__":
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            check(worker, Path(directory), server, fixture)
+            check(worker, Path(directory).resolve(), server, fixture)
         finally:
             server.shutdown()
             thread.join(timeout=5)

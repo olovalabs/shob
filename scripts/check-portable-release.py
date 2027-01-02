@@ -58,7 +58,7 @@ def main():
         assert hashlib.file_digest(data, "sha256").hexdigest() == checksum, archive.name
     member = f"shob-{target}/shob" + (".exe" if os.name == "nt" else "")
     with tempfile.TemporaryDirectory(prefix="shob-portable-") as directory:
-        scratch = Path(directory)
+        scratch = Path(directory).resolve()
         if archive.suffix == ".zip":
             with zipfile.ZipFile(archive) as package:
                 assert package.namelist().count(member) == 1, member
