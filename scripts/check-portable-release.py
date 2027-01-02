@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the exact Bun-free Shob executable in a portable tarball or ZIP."""
 
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -34,7 +35,7 @@ def check(binary, scratch):
     state = next(message for message in map(json.loads, rpc.splitlines()) if message.get("id") == "smoke")
     assert state["success"] and state["data"]["model"]["id"] == "fixture", state
     source = agent / "agent.db"
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         db.execute("""CREATE TABLE auth_credentials (
             id INTEGER PRIMARY KEY, provider TEXT, credential_type TEXT,
             data TEXT, salt TEXT, disabled_cause TEXT)""")

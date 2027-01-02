@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the standalone Rust agent against the desktop approval protocol."""
 
+from contextlib import closing
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 import json
@@ -341,7 +342,7 @@ def check(binary, root, api, fixture):
     legacy.mkdir()
     legacy_models = legacy / "models.yml"
     legacy_db = legacy / "agent.db"
-    with sqlite3.connect(legacy_db) as db:
+    with closing(sqlite3.connect(legacy_db)) as db, db:
         db.executescript("""CREATE TABLE auth_credentials (
           id INTEGER PRIMARY KEY, provider TEXT, credential_type TEXT, data TEXT,
           salt TEXT, disabled_cause TEXT
@@ -532,7 +533,8 @@ def check(binary, root, api, fixture):
 
     with Worker(binary, project, env, "--prewarm", "--session-dir", root / "sessions",
                 "--session", session_id) as worker:
-        worker.process.stdin.write("\n")
+        worker.process.stdin.buffer.write(b"\n")
+        worker.process.stdin.buffer.flush()
         worker.send("negotiate_protocol", protocolVersion=2, id="protocol")
         assert worker.response("protocol")["success"]
         worker.send("get_available_commands", id="capabilities")
