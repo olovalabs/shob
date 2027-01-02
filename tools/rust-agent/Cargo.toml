@@ -1,0 +1,50 @@
+[package]
+name = "shob-rust-agent"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+members = ["embedded"]
+default-members = ["."]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+engine-ai = { package = "ai", git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+engine-cli = { package = "cli", git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+engine-runtime = { package = "runtime", git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+embedded = { path = "embedded" }
+sse-stream = { version = "0.3", default-features = false }
+futures-util = "0.3"
+http = "1"
+jsonc-parser = { version = "0.33.1", default-features = false, features = ["serde"] }
+oauth2 = { version = "5", default-features = false, features = ["timing-resistant-secret-traits"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+ring = "0.17"
+rmcp = { version = "=3.17.1", default-features = false, features = ["auth", "client", "reqwest"] }
+rusqlite = { version = "0.31", features = ["hooks", "limits"] }
+tools = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+tracing = "0.1"
+url = "2"
+yaml_serde = "=0.10.2"
+zeroize = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 16
+strip = "symbols"

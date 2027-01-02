@@ -221,7 +221,7 @@ to `shob gui install`. Older Shob builds may still register a desktop entry on l
 
 ### Prerequisites
 
-Install [Rust](https://www.rust-lang.org/tools/install) 1.94.1 or newer through rustup, [Bun](https://bun.sh/) 1.4.5, CMake, and Ninja. Use native builds for your CPU. The desktop worker uses the Rust nightly pinned in `runtime/rust-toolchain.toml`. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
+Install [Rust](https://www.rust-lang.org/tools/install) 1.97 or newer through rustup, CMake, and Ninja. Use native builds for your CPU. On macOS install Xcode Command Line Tools; on Windows install MSVC with the C++ desktop workload.
 
 For native Windows ARM64 builds, install the x64 MSVC build tools and run `rustup target add x86_64-pc-windows-msvc` as well.
 
@@ -240,13 +240,17 @@ Clone the repository:
 ```bash
 git clone https://github.com/olovalabs/shob.git
 cd shob
-bun scripts/build-desktop-runtime.ts
+target=$(rustc --print host-tuple)
+cargo build --locked --release --manifest-path tools/rust-agent/Cargo.toml \
+  --target "$target" --target-dir "$PWD/target/agent-build"
+mkdir -p "target/shob-desktop/$target"
+worker=shob-rust-agent
+case "$target" in *-windows-*) worker="$worker.exe"; esac
+cp "target/agent-build/$target/release/$worker" "target/shob-desktop/$target/$worker"
 cargo run --locked
 ```
 
-The first command after cloning builds the private desktop worker and its native addon from `runtime` for your platform. Re-run it after changing the runtime or cleaning `target/`. Cargo verifies and embeds the result. `cargo run` opens the desktop app.
-
-On Linux x64, set `SHOB_RUNTIME_BYTECODE=1` when building the desktop runtime for faster cold starts at the cost of a larger executable. The default build keeps downloads smaller.
+Rebuild and copy the worker after changing `tools/rust-agent/` or cleaning `target/`. Cargo embeds the worker. `cargo run` opens the desktop app.
 
 For static analysis without building the desktop worker, prefix `cargo check` or `cargo clippy` with `SHOB_CHECK_ONLY=1`. Leave it unset for running, testing, and packaging Shob. Release builds reject this setting.
 
@@ -429,9 +433,15 @@ Desktop screen readers can read Shob’s approval prompts and choose **Deny**, *
 
 ### Desktop agent runtime
 
-Shob builds and bundles its desktop runtime from the source in `runtime/`, derived from [Oh My Pi](https://github.com/can1357/oh-my-pi). No separate agent CLI, Bun, or Node installation is needed. Shob unpacks the worker under its data directory on first use. Older Pi chats keep their visible transcript and pass recent context to a new native session. If your model is unavailable, select a provider and sign in with `/auth`.
+Shob bundles a Rust worker for desktop chat. No separate agent CLI, Bun, or Node installation is needed. Shob unpacks the worker under its data directory on first use. Existing transcripts remain visible; compatible Pi sessions can be imported when you resume a chat. If your model is unavailable, select a provider and sign in with `/auth`.
 
-When Shob first loads the default local provider catalog, it copies compatible API keys and Shob-created OpenAI-compatible providers from the previous configuration without replacing existing runtime entries. It leaves the source files untouched. OAuth sessions, scripted credentials and custom routes are not copied. Sign in again with `/auth` if needed.
+Desktop chat supports PNG and JPEG attachments, context compaction, desktop tool approvals, local skills, auxiliary model requests, and API keys. Browser sign-in is available for Anthropic, Codex, Gemini CLI, OpenRouter, GitHub Copilot, Kimi Code, Cursor, and GitLab Duo. Manage MCP servers in the chat's **Tools → Manage** panel. Connecting explicitly starts the server or opens a remote connection for that chat. Connected server tools are available to the model through `shob_mcp`, subject to chat tool permissions. To test a different Rust worker, set `SHOB_RUST_AGENT_WORKER` to its absolute path and use a scratch `SHOB_CODING_AGENT_DIR`.
+
+To copy eligible credentials into a Rust configuration, run `shob import-agent-credentials /path/to/agent.db /path/to/native-agent-dir` before signing in. Add `--models /path/to/models.yml` to copy compatible desktop-created providers from the same source directory. The destination can be the old configuration directory, but must not contain `auth.json` or, if importing providers, `models.json`. To import sealed rows, add `--unlock-stdin` and supply the old runtime’s owner-exported master key on standard input, not as a command-line argument. The one-time import leaves source files untouched and skips disabled entries, unsupported definitions, and OAuth grants that cannot be used with the same provider and client. Sign in again with `/auth` for skipped providers.
+
+For custom providers with the Rust worker, use Auto or OpenAI as the thinking format. Non-OpenAI thinking formats and vendor-specific Off modes aren't supported.
+
+After moving to the Rust worker, sign in again with `/auth` for providers whose credentials could not be imported.
 
 
 ## Configuration

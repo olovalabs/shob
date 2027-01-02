@@ -80,23 +80,23 @@ END
 
 fn bundle_shob_worker() {
     use sha2::{Digest, Sha256};
-    use std::io::{self, Read};
+    use std::io::{self, Read, Seek};
     use std::{env, fs, path::PathBuf};
 
-    let manifest: serde_json::Value =
-        serde_json::from_str(include_str!("runtime/packages/coding-agent/package.json"))
-            .expect("Read vendored runtime version");
-    let version = manifest["version"]
-        .as_str()
-        .expect("Missing runtime version");
-    println!("cargo:rustc-env=SHOB_RUNTIME_VERSION={version}");
     println!("cargo:rustc-check-cfg=cfg(shob_check_only)");
     println!("cargo:rerun-if-env-changed=SHOB_CHECK_ONLY");
+    println!("cargo:rerun-if-env-changed=SHOB_BUNDLE_RUST_AGENT");
+    println!("cargo:rerun-if-env-changed=SHOB_OFFICIAL_RELEASE");
+    let rust_source = env::var_os("SHOB_BUNDLE_RUST_AGENT").filter(|path| !path.is_empty());
     if env::var("SHOB_CHECK_ONLY").as_deref() == Ok("1") {
         assert!(
             env::var("PROFILE").as_deref() == Ok("debug")
                 && env::var("SHOB_OFFICIAL_RELEASE").as_deref() != Ok("1"),
             "SHOB_CHECK_ONLY is forbidden for release builds"
+        );
+        assert!(
+            rust_source.is_none(),
+            "SHOB_BUNDLE_RUST_AGENT is incompatible with SHOB_CHECK_ONLY"
         );
         println!("cargo:rustc-cfg=shob_check_only");
         return;
@@ -104,35 +104,27 @@ fn bundle_shob_worker() {
 
     let target = env::var("TARGET").unwrap();
     let executable = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        "shob-worker.exe"
+        "shob-rust-agent.exe"
     } else {
-        "shob-worker"
+        "shob-rust-agent"
     };
     let dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
         .join("target/shob-desktop")
         .join(&target);
-    let source = dir.join(executable);
-    let checksum = source.with_extension("sha256");
+    let source = rust_source.map_or_else(|| dir.join(executable), PathBuf::from);
     println!("cargo:rerun-if-changed={}", source.display());
-    println!("cargo:rerun-if-changed={}", checksum.display());
-    const BUILD: &str = "Run `bun scripts/build-desktop-runtime.ts` on the target platform first";
-    let expected = fs::read_to_string(&checksum)
-        .unwrap_or_else(|error| panic!("{BUILD}: {}: {error}", checksum.display()));
-    let digest = expected.trim();
-    assert!(
-        digest.len() == 64
-            && digest
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-        "Invalid desktop worker digest. {BUILD}"
-    );
-    let mut worker = fs::File::open(&source)
-        .unwrap_or_else(|error| panic!("{BUILD}: {}: {error}", source.display()));
+    let mut worker = fs::File::open(&source).unwrap_or_else(|error| {
+        panic!(
+            "Build the Rust worker (`cargo build --locked --release --manifest-path tools/rust-agent/Cargo.toml`) and set SHOB_BUNDLE_RUST_AGENT to its executable: {}: {error}",
+            source.display()
+        );
+    });
     let info = worker.metadata().unwrap();
     let size = info.len();
     assert!(
         info.is_file() && (1..=512 * 1024 * 1024).contains(&size),
-        "Invalid desktop worker. {BUILD}"
+        "Invalid desktop worker: {}",
+        source.display()
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let level = if env::var("PROFILE").as_deref() == Ok("release") {
@@ -141,20 +133,19 @@ fn bundle_shob_worker() {
         3
     };
     let archive = out.join(format!("shob-worker-{level}.zst"));
-    let verified = |reader: &mut dyn Read| -> io::Result<bool> {
+    let hash_worker = |reader: &mut dyn Read| -> io::Result<(u64, String)> {
         let mut hash = Sha256::new();
         let bytes = io::copy(&mut reader.take(size + 1), &mut hash)?;
-        Ok(bytes == size && format!("{:x}", hash.finalize()) == digest)
+        Ok((bytes, format!("{:x}", hash.finalize())))
     };
-    let verify_archive =
-        |path: &std::path::Path| verified(&mut zstd::Decoder::new(fs::File::open(path)?)?);
-    assert!(
-        verified(&mut worker).expect("Read desktop worker"),
-        "Desktop worker digest mismatch for {target}. {BUILD}"
-    );
+    let (bytes, digest) = hash_worker(&mut worker).expect("Read desktop worker");
+    assert_eq!(bytes, size, "Desktop worker size changed during the build");
+    let verify_archive = |path: &std::path::Path| -> io::Result<bool> {
+        let (bytes, hash) = hash_worker(&mut zstd::Decoder::new(fs::File::open(path)?)?)?;
+        Ok(bytes == size && hash == digest)
+    };
     if !verify_archive(&archive).unwrap_or(false) {
         let mut staged = tempfile::NamedTempFile::new_in(&out).unwrap();
-        use std::io::Seek;
         worker.rewind().unwrap();
         zstd::stream::copy_encode(worker, &mut staged, level).expect("Compress desktop worker");
         assert!(

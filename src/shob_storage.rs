@@ -48,6 +48,35 @@ pub(crate) fn parked_rpc_session(
     Ok(session)
 }
 
+const RUST_SESSIONS: &str = "rust-runtime";
+
+pub(crate) struct RustSession {
+    pub root: PathBuf,
+    pub saved: Option<PathBuf>,
+    pub import: bool,
+}
+
+/// The Rust engine only opens v4 files under its own root.
+pub(crate) fn rust_rpc_session(cwd: &Path, id: Option<&str>) -> io::Result<RustSession> {
+    let sessions = crate::paths::shob_sessions_dir();
+    let root = sessions.join(RUST_SESSIONS);
+    let (_, saved) = rpc_session_in(&root, &cwd.canonicalize()?, id, "", false)?;
+    if saved.is_some() || id.is_none() {
+        return Ok(RustSession {
+            root,
+            saved,
+            import: false,
+        });
+    }
+    let (_, saved) = rpc_session_in(&sessions, cwd, id, "shob", false)?;
+    let import = saved.is_some();
+    Ok(RustSession {
+        root,
+        saved,
+        import,
+    })
+}
+
 fn rpc_session_in(
     root: &Path,
     cwd: &Path,
@@ -137,7 +166,9 @@ fn copy_legacy_session_to(cwd: &Path, id: &str, root: &Path) -> io::Result<()> {
 
 /// Delete only files whose exact session id was recorded as owned by a pane.
 pub fn delete_sessions(ids: &[String]) -> io::Result<()> {
-    delete_sessions_in(&crate::paths::shob_sessions_dir(), ids)
+    let root = crate::paths::shob_sessions_dir();
+    delete_sessions_in(&root.join(RUST_SESSIONS), ids)?;
+    delete_sessions_in(&root, ids)
 }
 
 fn delete_sessions_in(root: &Path, ids: &[String]) -> io::Result<()> {

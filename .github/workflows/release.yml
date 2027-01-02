@@ -24,8 +24,7 @@ on:
     branches: [main]
     paths:
       - Cargo.lock
-      - runtime/Cargo.lock
-      - runtime/bun.lock
+      - tools/rust-agent/Cargo.lock
       - tools/cleanup-worker/Cargo.lock
       - tools/voice-worker/Cargo.lock
   workflow_dispatch:

@@ -72,6 +72,8 @@ class Fixture(BaseHTTPRequestHandler):
         delta = {"role": "assistant", "content": "shob-runtime-ok"}
         if incomplete:
             delta["content"] = "partial-provider-output"
+        elif "Additional focus: keep the compaction marker" in prompt:
+            delta["content"] = "compacted-fixture-marker"
         elif prompt == "delegate-write" and attempt == 1:
             assert any(tool["function"]["name"] == "task" for tool in body["tools"])
             delta = {"role": "assistant", "tool_calls": [
@@ -102,6 +104,52 @@ class Fixture(BaseHTTPRequestHandler):
             delta = {"role": "assistant", "tool_calls": [
                 {"index": 0, "id": f"call_{prompt}", "type": "function", "function": {
                     "name": "write", "arguments": json.dumps({"path": f"{prompt}.txt", "content": "fixture write"}),
+                }},
+            ]}
+            reason = "tool_calls"
+        elif prompt in ("native-delegate-allow", "native-delegate-deny") and not any(
+            message["role"] == "tool" for message in messages[user_index + 1:]
+        ):
+            assert any(tool["function"]["name"] == "subagent" for tool in body["tools"])
+            delta = {"tool_calls": [
+                {"index": 0, "id": f"launch-{prompt}", "type": "function", "function": {
+                    "name": "subagent", "arguments": json.dumps({
+                        "task": f"write delegated-{prompt}.txt", "role": "Writer",
+                        "tools": ["write"], "background": False,
+                    }),
+                }},
+            ]}
+            reason = "tool_calls"
+        elif prompt.startswith("You are a delegated ") and "Task:\nwrite delegated-native-delegate-" in prompt:
+            if not any(message["role"] == "tool" for message in messages[user_index + 1:]):
+                target = prompt.split("Task:\nwrite ", 1)[1]
+                delta = {"tool_calls": [
+                    {"index": 0, "id": "scoped-child-write", "type": "function", "function": {
+                        "name": "write", "arguments": json.dumps({"path":target,"content":"delegated fixture"}),
+                    }},
+                ]}
+                reason = "tool_calls"
+            else:
+                delta["content"] = "Child returned a scoped report."
+        elif prompt == "native-mcp-call" and not any(
+            message["role"] == "tool" for message in messages[user_index + 1:]
+        ):
+            assert any(tool["function"]["name"] == "shob_mcp" for tool in body["tools"])
+            delta = {"tool_calls": [
+                {"index": 0, "id": "mcp-fixture-call", "type": "function", "function": {
+                    "name": "shob_mcp",
+                    "arguments": json.dumps({"action":"call", "server":"fixture-mcp", "tool":"echo",
+                                             "arguments":{"text":"mcp-fixture-result"}}),
+                }},
+            ]}
+            reason = "tool_calls"
+        elif prompt in ("host-approve", "host-deny") and not any(
+            message["role"] == "tool" for message in messages[user_index + 1:]
+        ):
+            assert any(tool["function"]["name"] == "host_fixture" for tool in body["tools"])
+            delta = {"tool_calls": [
+                {"index": 0, "id": f"call_{prompt}", "type": "function", "function": {
+                    "name": "host_fixture", "arguments": json.dumps({"item": prompt}),
                 }},
             ]}
             reason = "tool_calls"

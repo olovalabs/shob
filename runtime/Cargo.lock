@@ -5916,419 +5916,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "shob-ast"
-version = "19.8.4"
-dependencies = [
- "anyhow",
- "ast-grep-core",
- "async-trait",
- "futures",
- "shob-vfs",
- "shob-xfs",
- "parking_lot",
- "phf 0.14.0",
- "serde",
- "tokio",
- "tokio-util",
- "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-c",
- "tree-sitter-cpp",
- "tree-sitter-css",
- "tree-sitter-diff",
- "tree-sitter-elisp",
- "tree-sitter-fortran",
- "tree-sitter-go",
- "tree-sitter-html",
- "tree-sitter-java",
- "tree-sitter-javascript",
- "tree-sitter-json",
- "tree-sitter-md",
- "tree-sitter-python",
- "tree-sitter-regex",
- "tree-sitter-ruby",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-toml-ng",
- "tree-sitter-typescript",
- "tree-sitter-yaml",
- "xutf",
- "xxhash-rust",
-]
-
-[[package]]
-name = "shob-builtins"
-version = "19.8.4"
-dependencies = [
- "anyhow",
- "ast-grep-config",
- "ast-grep-core",
- "async-trait",
- "base64 0.23.1",
- "bigdecimal",
- "block2",
- "bstr",
- "bzip2",
- "chrono",
- "clap",
- "dns-lookup",
- "fancy-regex 0.19.2",
- "flate2",
- "flume",
- "foldhash 0.2.0",
- "futures",
- "glob",
- "globset",
- "grep-cli",
- "grep-matcher",
- "grep-printer",
- "grep-regex",
- "grep-searcher",
- "hex",
- "icu_collator",
- "icu_decimal",
- "icu_locale_core",
- "icu_normalizer",
- "icu_provider",
- "ignore",
- "indexmap",
- "itertools 0.15.0",
- "jaq-core",
- "jaq-json",
- "jaq-std",
- "jiff",
- "libc",
- "lz4_flex",
- "lzma-rust2",
- "md-5 0.10.6",
- "memchr",
- "nix",
- "nom 8.0.0",
- "num-bigint",
- "num-traits",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "shob-ast",
- "shob-diff",
- "shob-iso",
- "shob-vfs",
- "shob-xfs",
- "onig",
- "os_display",
- "parking_lot",
- "parse_datetime",
- "pcre2-sys",
- "rand 0.10.4",
- "rayon",
- "regex",
- "regex-automata",
- "rustc-hash",
- "rustix 1.1.6",
- "self_cell",
- "serde",
- "serde-saphyr",
- "serde_json",
- "serde_yaml",
- "sha1",
- "sha2 0.10.9",
- "smallvec",
- "socket2",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "unicode-ident",
- "unicode-segmentation",
- "uucore",
- "windows-sys 0.61.2",
- "xutf",
- "xxhash-rust",
- "zbus 5.19.0",
- "zstd",
-]
-
-[[package]]
-name = "shob-diff"
-version = "19.8.4"
-dependencies = [
- "xutf",
-]
-
-[[package]]
-name = "shob-edit"
-version = "19.8.4"
-dependencies = [
- "async-trait",
- "shob-ast",
- "shob-diff",
- "shob-xfs",
- "parking_lot",
- "regex",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tree-sitter-lua",
- "uuid",
- "xutf",
- "xxhash-rust",
-]
-
-[[package]]
-name = "shob-iso"
-version = "19.8.4"
-dependencies = [
- "async-trait",
- "libc",
- "shob-diff",
- "parking_lot",
- "tokio",
- "windows-sys 0.61.2",
- "xutf",
-]
-
-[[package]]
-name = "shob-natives"
-version = "19.8.4"
-dependencies = [
- "aho-corasick",
- "anyhow",
- "arboard",
- "ashpd 0.13.13",
- "async-trait",
- "atspi",
- "base64 0.23.1",
- "block2",
- "clipboard-win",
- "fancy-regex 0.19.2",
- "flume",
- "fontdue",
- "futures",
- "grep-matcher",
- "hayro",
- "ignore",
- "image",
- "jiff",
- "libc",
- "libm",
- "log",
- "mach2",
- "memchr",
- "memmap2",
- "napi",
- "napi-build",
- "napi-derive",
- "objc2",
- "objc2-app-kit",
- "objc2-application-services",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation",
- "shob-ast",
- "shob-builtins",
- "shob-diff",
- "shob-edit",
- "shob-iso",
- "shob-predict",
- "shob-shell",
- "shob-vcs",
- "shob-vfs",
- "shob-voice",
- "shob-web",
- "shob-xfs",
- "parking_lot",
- "pdf-inspector",
- "phf 0.14.0",
- "png",
- "prost",
- "ptts",
- "pulldown-cmark",
- "rayon",
- "regex",
- "reis",
- "resvg",
- "serde",
- "serde_json",
- "shlex 2.0.1",
- "smallvec",
- "syntect",
- "tempfile",
- "tiktoken-rs",
- "tokenizers",
- "tokio",
- "tokio-util",
- "ttf-parser",
- "two-face",
- "uiautomation",
- "unicode-bidi",
- "windows",
- "windows-sys 0.61.2",
- "winreg",
- "x11rb",
- "xcap",
- "xkeysym",
- "xutf",
- "xxhash-rust",
- "zbus 5.19.0",
- "zstd",
- "zune-jpeg",
-]
-
-[[package]]
-name = "shob-predict"
-version = "19.8.4"
-dependencies = [
- "anyhow",
- "candle-core",
- "candle-nn",
- "flume",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "rayon",
- "serde",
- "serde_json",
- "xutf",
- "zstd",
-]
-
-[[package]]
-name = "shob-shell"
-version = "19.8.4"
-dependencies = [
- "anyhow",
- "async-trait",
- "base64 0.23.1",
- "blake3",
- "bstr",
- "bytes",
- "clap",
- "encoding_rs",
- "flume",
- "hashbrown 0.17.2",
- "jiff",
- "libc",
- "libm",
- "shob-builtins",
- "shob-vcs",
- "shob-vfs",
- "parking_lot",
- "pcre2-sys",
- "postcard",
- "regex",
- "serde",
- "serde_json",
- "smallvec",
- "strum",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml",
- "windows-sys 0.61.2",
- "xutf",
- "xxhash-rust",
-]
-
-[[package]]
-name = "shob-vcs"
-version = "19.8.4"
-dependencies = [
- "futures",
- "gix",
- "gix-utils",
- "jj-lib",
- "libc",
- "shob-iso",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "windows-sys 0.61.2",
- "xutf",
-]
-
-[[package]]
-name = "shob-vfs"
-version = "19.8.4"
-dependencies = [
- "async-trait",
- "libc",
- "parking_lot",
- "tokio",
- "tokio-util",
- "windows-sys 0.61.2",
- "winreg",
- "xattr",
-]
-
-[[package]]
-name = "shob-voice"
-version = "19.8.4"
-dependencies = [
- "async-trait",
- "bytes",
- "flume",
- "libc",
- "opus",
- "parking_lot",
- "rtc",
- "sonora",
- "tokio",
- "webrtc",
- "windows",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "shob-web"
-version = "19.8.4"
-dependencies = [
- "base64 0.23.1",
- "encoding_rs",
- "flate2",
- "html5ever",
- "jiff",
- "memchr",
- "quick-xml",
- "regex",
- "serde_json",
- "smallvec",
- "url",
- "zstd",
-]
-
-[[package]]
-name = "shob-xfs"
-version = "19.8.4"
-dependencies = [
- "async-trait",
- "flume",
- "futures",
- "globset",
- "grep-matcher",
- "grep-regex",
- "grep-searcher",
- "hashbrown 0.17.2",
- "ignore",
- "libc",
- "memchr",
- "shob-vfs",
- "parking_lot",
- "pcre2-sys",
- "regex",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "windows-sys 0.61.2",
- "xutf",
-]
-
-[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8057,6 +7644,426 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "shob-ast"
+version = "19.8.4"
+dependencies = [
+ "anyhow",
+ "ast-grep-core",
+ "async-trait",
+ "futures",
+ "parking_lot",
+ "phf 0.14.0",
+ "serde",
+ "shob-vfs",
+ "shob-xfs",
+ "tokio",
+ "tokio-util",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-c",
+ "tree-sitter-cpp",
+ "tree-sitter-css",
+ "tree-sitter-diff",
+ "tree-sitter-elisp",
+ "tree-sitter-fortran",
+ "tree-sitter-go",
+ "tree-sitter-html",
+ "tree-sitter-java",
+ "tree-sitter-javascript",
+ "tree-sitter-json",
+ "tree-sitter-md",
+ "tree-sitter-python",
+ "tree-sitter-regex",
+ "tree-sitter-ruby",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-toml-ng",
+ "tree-sitter-typescript",
+ "tree-sitter-yaml",
+ "xutf",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "shob-builtins"
+version = "19.8.4"
+dependencies = [
+ "anyhow",
+ "ast-grep-config",
+ "ast-grep-core",
+ "async-trait",
+ "base64 0.23.1",
+ "bigdecimal",
+ "block2",
+ "bstr",
+ "bzip2",
+ "chrono",
+ "clap",
+ "dns-lookup",
+ "fancy-regex 0.19.2",
+ "flate2",
+ "flume",
+ "foldhash 0.2.0",
+ "futures",
+ "glob",
+ "globset",
+ "grep-cli",
+ "grep-matcher",
+ "grep-printer",
+ "grep-regex",
+ "grep-searcher",
+ "hex",
+ "icu_collator",
+ "icu_decimal",
+ "icu_locale_core",
+ "icu_normalizer",
+ "icu_provider",
+ "ignore",
+ "indexmap",
+ "itertools 0.15.0",
+ "jaq-core",
+ "jaq-json",
+ "jaq-std",
+ "jiff",
+ "libc",
+ "lz4_flex",
+ "lzma-rust2",
+ "md-5 0.10.6",
+ "memchr",
+ "nix",
+ "nom 8.0.0",
+ "num-bigint",
+ "num-traits",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "onig",
+ "os_display",
+ "parking_lot",
+ "parse_datetime",
+ "pcre2-sys",
+ "rand 0.10.4",
+ "rayon",
+ "regex",
+ "regex-automata",
+ "rustc-hash",
+ "rustix 1.1.6",
+ "self_cell",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "serde_yaml",
+ "sha1",
+ "sha2 0.10.9",
+ "shob-ast",
+ "shob-diff",
+ "shob-iso",
+ "shob-vfs",
+ "shob-xfs",
+ "smallvec",
+ "socket2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "unicode-ident",
+ "unicode-segmentation",
+ "uucore",
+ "windows-sys 0.61.2",
+ "xutf",
+ "xxhash-rust",
+ "zbus 5.19.0",
+ "zstd",
+]
+
+[[package]]
+name = "shob-diff"
+version = "19.8.4"
+dependencies = [
+ "xutf",
+]
+
+[[package]]
+name = "shob-edit"
+version = "19.8.4"
+dependencies = [
+ "async-trait",
+ "parking_lot",
+ "regex",
+ "serde_json",
+ "shob-ast",
+ "shob-diff",
+ "shob-xfs",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tree-sitter-lua",
+ "uuid",
+ "xutf",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "shob-iso"
+version = "19.8.4"
+dependencies = [
+ "async-trait",
+ "libc",
+ "parking_lot",
+ "shob-diff",
+ "tokio",
+ "windows-sys 0.61.2",
+ "xutf",
+]
+
+[[package]]
+name = "shob-natives"
+version = "19.8.4"
+dependencies = [
+ "aho-corasick",
+ "anyhow",
+ "arboard",
+ "ashpd 0.13.13",
+ "async-trait",
+ "atspi",
+ "base64 0.23.1",
+ "block2",
+ "clipboard-win",
+ "fancy-regex 0.19.2",
+ "flume",
+ "fontdue",
+ "futures",
+ "grep-matcher",
+ "ignore",
+ "image",
+ "jiff",
+ "libc",
+ "libm",
+ "log",
+ "mach2",
+ "memchr",
+ "memmap2",
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "parking_lot",
+ "pdf-inspector",
+ "phf 0.14.0",
+ "png",
+ "prost",
+ "ptts",
+ "pulldown-cmark",
+ "rayon",
+ "regex",
+ "reis",
+ "resvg",
+ "serde",
+ "serde_json",
+ "shlex 2.0.1",
+ "shob-ast",
+ "shob-builtins",
+ "shob-diff",
+ "shob-edit",
+ "shob-iso",
+ "shob-pdf-renderer",
+ "shob-predict",
+ "shob-shell",
+ "shob-vcs",
+ "shob-vfs",
+ "shob-voice",
+ "shob-web",
+ "shob-xfs",
+ "smallvec",
+ "syntect",
+ "tempfile",
+ "tiktoken-rs",
+ "tokenizers",
+ "tokio",
+ "tokio-util",
+ "ttf-parser",
+ "two-face",
+ "uiautomation",
+ "unicode-bidi",
+ "windows",
+ "windows-sys 0.61.2",
+ "winreg",
+ "x11rb",
+ "xcap",
+ "xkeysym",
+ "xutf",
+ "xxhash-rust",
+ "zbus 5.19.0",
+ "zstd",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "shob-pdf-renderer"
+version = "0.1.0"
+dependencies = [
+ "hayro",
+]
+
+[[package]]
+name = "shob-predict"
+version = "19.8.4"
+dependencies = [
+ "anyhow",
+ "candle-core",
+ "candle-nn",
+ "flume",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "rayon",
+ "serde",
+ "serde_json",
+ "xutf",
+ "zstd",
+]
+
+[[package]]
+name = "shob-shell"
+version = "19.8.4"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.23.1",
+ "blake3",
+ "bstr",
+ "bytes",
+ "clap",
+ "encoding_rs",
+ "flume",
+ "hashbrown 0.17.2",
+ "jiff",
+ "libc",
+ "libm",
+ "parking_lot",
+ "pcre2-sys",
+ "postcard",
+ "regex",
+ "serde",
+ "serde_json",
+ "shob-builtins",
+ "shob-vcs",
+ "shob-vfs",
+ "smallvec",
+ "strum",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "windows-sys 0.61.2",
+ "xutf",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "shob-vcs"
+version = "19.8.4"
+dependencies = [
+ "futures",
+ "gix",
+ "gix-utils",
+ "jj-lib",
+ "libc",
+ "shob-iso",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "windows-sys 0.61.2",
+ "xutf",
+]
+
+[[package]]
+name = "shob-vfs"
+version = "19.8.4"
+dependencies = [
+ "async-trait",
+ "libc",
+ "parking_lot",
+ "tokio",
+ "tokio-util",
+ "windows-sys 0.61.2",
+ "winreg",
+ "xattr",
+]
+
+[[package]]
+name = "shob-voice"
+version = "19.8.4"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "flume",
+ "libc",
+ "opus",
+ "parking_lot",
+ "rtc",
+ "sonora",
+ "tokio",
+ "webrtc",
+ "windows",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "shob-web"
+version = "19.8.4"
+dependencies = [
+ "base64 0.23.1",
+ "encoding_rs",
+ "flate2",
+ "html5ever",
+ "jiff",
+ "memchr",
+ "quick-xml",
+ "regex",
+ "serde_json",
+ "smallvec",
+ "url",
+ "zstd",
+]
+
+[[package]]
+name = "shob-xfs"
+version = "19.8.4"
+dependencies = [
+ "async-trait",
+ "flume",
+ "futures",
+ "globset",
+ "grep-matcher",
+ "grep-regex",
+ "grep-searcher",
+ "hashbrown 0.17.2",
+ "ignore",
+ "libc",
+ "memchr",
+ "parking_lot",
+ "pcre2-sys",
+ "regex",
+ "serde",
+ "serde_json",
+ "shob-vfs",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.61.2",
+ "xutf",
+]
 
 [[package]]
 name = "signal-hook-registry"

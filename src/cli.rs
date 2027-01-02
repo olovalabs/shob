@@ -7,20 +7,16 @@ pub(crate) fn verify_shob_runtime(mut args: impl Iterator<Item = String>) -> Res
     let mut command = crate::shob_runtime::command().map_err(anyhow::Error::msg)?;
     let probe = args.next();
     anyhow::ensure!(args.next().is_none(), "Unexpected runtime probe argument");
+    let scratch;
     match probe.as_deref() {
         Some("version") => {
             command.arg("version");
         }
         Some("rpc") => {
-            command.args([
-                "rpc",
-                "--model",
-                "bench/fixture",
-                "--offline",
-                "--no-session",
-                "--no-tools",
-                "--no-context-files",
-            ]);
+            scratch = tempfile::tempdir().context("Could not isolate the Rust runtime probe")?;
+            command
+                .args(["rpc", "--model", "bench/fixture", "--session-dir"])
+                .arg(scratch.path());
         }
         _ => anyhow::bail!("Unknown runtime probe"),
     }
@@ -30,6 +26,20 @@ pub(crate) fn verify_shob_runtime(mut args: impl Iterator<Item = String>) -> Res
     anyhow::ensure!(
         status.success(),
         "Desktop runtime probe exited with {status}"
+    );
+    Ok(())
+}
+
+pub(crate) fn import_agent_credentials(args: impl Iterator<Item = String>) -> Result<()> {
+    let mut command = crate::shob_runtime::command().map_err(anyhow::Error::msg)?;
+    let status = command
+        .arg("import-credentials")
+        .args(args)
+        .status()
+        .context("Could not launch the bundled desktop runtime")?;
+    anyhow::ensure!(
+        status.success(),
+        "Agent credential import exited with {status}"
     );
     Ok(())
 }

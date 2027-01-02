@@ -1,0 +1,27 @@
+# Derived from agent/crates/embedded at 8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541.
+[package]
+name = "embedded"
+version = "0.21.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[dependencies]
+agent = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+ai = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+cli = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+extensions = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+harness = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+runtime = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+tools = { git = "https://github.com/olovalabs/shob.git", rev = "8ffbc33256bd2f115ef236eaf5cbdf7bf81a3541" }
+async-trait = "0.1"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "http2", "gzip"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value", "float_roundtrip"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "process", "sync", "io-util"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+uuid = { version = "1", features = ["v4", "v7"] }

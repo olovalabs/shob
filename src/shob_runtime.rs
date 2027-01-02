@@ -25,11 +25,7 @@ fn bundled_worker() -> io::Result<Worker> {
     #[cfg(not(shob_check_only))]
     Ok(Worker {
         archive: include_bytes!(env!("SHOB_RUNTIME_ARCHIVE")),
-        release: concat!(
-            env!("SHOB_RUNTIME_VERSION"),
-            "-",
-            env!("SHOB_RUNTIME_DIGEST")
-        ),
+        release: concat!("rust-", env!("SHOB_RUNTIME_DIGEST")),
         digest: env!("SHOB_RUNTIME_DIGEST"),
         size: env!("SHOB_RUNTIME_BYTES").parse().unwrap(),
     })
@@ -40,19 +36,24 @@ const BINARY: &str = if cfg!(windows) {
 } else {
     "shob-worker"
 };
-const LICENSE: &[u8] = include_bytes!("../assets/THIRD-PARTY-RUNTIME-LICENSE");
+const LICENSE: &[u8] = include_bytes!("../assets/THIRD-PARTY-RUST-AGENT-LICENSE");
+
+fn rust_worker_path() -> Option<std::ffi::OsString> {
+    std::env::var_os("SHOB_RUST_AGENT_WORKER").filter(|path| !path.is_empty())
+}
 
 /// Blocking: verify the runtime before each launch, never on the GPUI thread.
 pub(crate) fn command() -> Result<Command, String> {
+    if let Some(path) = rust_worker_path() {
+        let path = std::path::absolute(path)
+            .map_err(|error| format!("Locate the Rust agent worker: {error}"))?;
+        return Ok(Command::new(path));
+    }
     let cache = std::path::absolute(crate::paths::data_dir().join("cache/runtime"))
         .map_err(|e| format!("Locate Shob runtime cache: {e}"))?;
     let binary = install(&cache)
         .map_err(|e| format!("Prepare the Shob runtime in {}: {e}", cache.display()))?;
-    let mut command = Command::new(binary);
-    // An inherited Bun override must not turn the worker into a JS interpreter.
-    command.env_remove("BUN_BE_BUN");
-    command.env("SHOB_NATIVES_DIR", cache.join("natives"));
-    Ok(command)
+    Ok(Command::new(binary))
 }
 
 /// Provider discovery must not inherit project settings.
@@ -323,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_omp_runs_without_path_and_rejects_cache_substitutions() {
+    fn bundled_worker_runs_without_path_and_rejects_cache_substitutions() {
         let scratch = tempfile::tempdir().unwrap();
         let home = scratch.path();
         let cache = home.join("runtime");
@@ -364,10 +365,8 @@ mod tests {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            concat!("shob/", env!("SHOB_RUNTIME_VERSION"))
-        );
+        let version = String::from_utf8_lossy(&output.stdout);
+        assert!(version.starts_with("shob-rust/"), "{output:?}");
     }
 
     #[cfg(unix)]

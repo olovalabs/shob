@@ -5,14 +5,16 @@ use std::io::{self, Write};
 
 pub(super) const RECORD_LIMIT: u64 = 32 * 1024 * 1024;
 
-pub(super) fn handshake(pipe: &mut impl Write) -> io::Result<()> {
+pub(super) fn handshake(pipe: &mut impl Write, subagents: bool) -> io::Result<()> {
     pipe.write_all(concat!(
         "{\"type\":\"negotiate_protocol\",\"protocolVersion\":2,\"id\":\"shob-protocol\"}\n",
         r#"{"type":"set_event_filter","id":"shob-stream","messageUpdates":"delta","events":["agent_start","message_start","message_update","message_end","queue_update","tool_execution_start","tool_execution_update","tool_execution_end","auto_retry_start","auto_retry_end","retry_fallback_succeeded","compaction_start","compaction_end","extension_error","ttsr_triggered","advisor_catchup_start","advisor_catchup_end"]}"#,
         "\n",
-        r#"{"type":"set_subagent_subscription","id":"shob-subagents","level":"events"}"#,
-        "\n{\"type\":\"get_available_commands\",\"id\":\"shob-hook\"}\n",
-    ).as_bytes())
+    ).as_bytes())?;
+    if subagents {
+        pipe.write_all(b"{\"type\":\"set_subagent_subscription\",\"id\":\"shob-subagents\",\"level\":\"events\"}\n")?;
+    }
+    pipe.write_all(b"{\"type\":\"get_available_commands\",\"id\":\"shob-hook\"}\n")
 }
 
 // Shob v2 splits large results across consecutive base64 frames. Never pass a
@@ -195,14 +197,18 @@ impl WorkerStreams {
                     workers,
                 }]);
             }
-            "tool_execution_start" if record["toolName"] == "task" => {
+            "tool_execution_start"
+                if matches!(record["toolName"].as_str(), Some("task" | "subagent")) =>
+            {
                 if let Some(id) = record["toolCallId"].as_str()
                     && self.launches.len() < Self::MAX_ACTIVE
                 {
                     self.launches.insert(id.to_owned());
                 }
             }
-            "tool_execution_end" if record["toolName"] == "task" => {
+            "tool_execution_end"
+                if matches!(record["toolName"].as_str(), Some("task" | "subagent")) =>
+            {
                 if let Some(id) = record["toolCallId"].as_str() {
                     self.launches.remove(id);
                 }

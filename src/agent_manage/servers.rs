@@ -105,12 +105,30 @@ pub(super) struct Servers {
     #[serde(flatten)]
     pub(super) pages: Pages,
     project: bool,
+    #[serde(default = "managed_oauth_default")]
+    managed_oauth: bool,
     rows: Vec<Server>,
     login: Option<Login>,
     catalog: Option<Catalog>,
+    browser_url: Option<String>,
+}
+
+fn managed_oauth_default() -> bool {
+    true
 }
 
 impl Servers {
+    pub(super) fn take_browser_url(&mut self) -> Option<String> {
+        let raw = self.browser_url.take()?;
+        let url = url::Url::parse(&raw).ok()?;
+        (raw.len() <= 8192
+            && url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none())
+        .then_some(raw)
+    }
+
     pub(super) fn monitor_params(&self) -> Value {
         self.page_params(self.pages.page)
     }
@@ -616,7 +634,7 @@ impl Manage {
                     "mcpConnect", if connected { "Reconnect" } else { "Connect" },
                     "This can launch a command or contact a remote server and load its tools. An already loaded server can use its live configuration; reload first if you edited its settings.",
                 )).child(action("mcpTest", "Test", "Open a temporary connection using this configuration and its credentials."));
-                if matches!(server.transport.as_str(), "http" | "sse") {
+                if servers.managed_oauth && matches!(server.transport.as_str(), "http" | "sse") {
                     controls = controls.child(action(
                         "mcpAuth", if server.signed_in { "Reauthorize" } else { "Sign in" },
                         "Open the server’s OAuth page in your browser. Check the site and permissions before granting access. This saves a profile login for the URL and may remove configured authorization before reconnecting.",
@@ -640,7 +658,7 @@ impl Manage {
                     action(
                         "mcpEnable",
                         "Enable",
-                        "Future chats may start this server automatically.",
+                        "Connect it to make its tools available in this chat.",
                     )
                 });
             }

@@ -113,15 +113,23 @@ impl Host {
         command: &mut Command,
         dir: &Path,
         installed_pi: bool,
+        rust: bool,
     ) -> io::Result<()> {
-        let path = dir.join("shob.mjs");
         let mut definitions = vec![thread_tools::tool_definition()];
-        if installed_pi {
+        if installed_pi || rust {
             definitions.push(agent_plan::tool_definition());
         }
         if browser_automation::SUPPORTED {
             definitions.push(browser_automation::tool_definition());
         }
+        if rust {
+            let path = dir.join("host-tools.json");
+            let file = std::fs::File::create(&path)?;
+            serde_json::to_writer(file, &definitions)?;
+            command.arg("rpc").arg("--host-tools").arg(path);
+            return Ok(());
+        }
+        let path = dir.join("shob.mjs");
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "const hostTools = {};", Value::Array(definitions))?;
         file.write_all(include_bytes!("../../assets/integrations/shob-native.mjs"))?;
@@ -215,6 +223,7 @@ impl Host {
         let permission = self.permission.load(Ordering::Relaxed);
         let cwd = child.map_or(self.cwd.as_path(), |(_, cwd)| cwd);
         if permission == PermissionMode::Full.value()
+            || (!self.native_plan && child.is_none() && name == "subagent")
             || agent_plan::read_only(name)
             || name == agent_plan::TOOL
             || (self.native_plan && self.native_approval_unneeded(name, args, child.is_some()))
@@ -272,23 +281,49 @@ impl Host {
             let mut model = self.model.lock();
             let managed = model.thinking_rpc;
             let level = model.extension_level();
-            return Ok(json!({"suffix":suffix, "level":level, "thinkingRpc":managed}));
+            let planning = self.planning.load(Ordering::Acquire);
+            return Ok(
+                json!({"suffix":suffix, "level":level, "thinkingRpc":managed, "planning":planning}),
+            );
         }
         let name = record["name"].as_str().ok_or("Missing tool name")?;
-        let child = if let Some(id) = record["agentId"].as_str() {
-            let cwd = record["cwd"]
-                .as_str()
-                .map(Path::new)
-                .filter(|cwd| cwd.is_absolute())
-                .ok_or("Missing subagent working directory")?;
-            Some((id, cwd))
-        } else {
-            None
+        let child = match record.get("agentId") {
+            Some(value) => {
+                let id = value
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or("Missing subagent identity")?;
+                let cwd = record["cwd"]
+                    .as_str()
+                    .map(Path::new)
+                    .filter(|cwd| cwd.is_absolute())
+                    .ok_or("Missing subagent working directory")?;
+                if !self.native_plan
+                    && (action != "before"
+                        || (cwd != self.cwd
+                            && !self.cwd.canonicalize().is_ok_and(|root| {
+                                cwd.canonicalize().is_ok_and(|path| path == root)
+                            })))
+                {
+                    return Err("Child host call is outside its inherited scope".into());
+                }
+                Some((id, cwd))
+            }
+            None => None,
         };
         let planning = self.planning.load(Ordering::Acquire);
-        if (!self.native_plan && !agent_plan::allowed(planning, name))
-            || (self.native_plan && planning && child.is_some() && !agent_plan::child_allowed(name))
-        {
+        if name == "shob_mcp" && (planning || child.is_some()) {
+            return Err("MCP proxy calls are unavailable in this scope".into());
+        }
+        let allowed = if self.native_plan {
+            !planning || child.is_none() || agent_plan::child_allowed(name)
+        } else if child.is_some() && planning {
+            agent_plan::read_only(name)
+        } else {
+            agent_plan::allowed(planning, name)
+                || (action == "before" && child.is_none() && name == "subagent")
+        };
+        if !allowed {
             return Err(if planning {
                 "Plan Mode only permits read-only exploration and plan proposals."
             } else {
@@ -770,6 +805,38 @@ mod tests {
             &json!({"tasks":[task, {"tools":["custom"]}]}),
         );
         denied(&host, "ast_edit", &json!({"path":"file"}));
+    }
+
+    #[test]
+    fn embedded_plan_and_child_scope_override_full_permission() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        let (tx, rx) = smol::channel::bounded(1);
+        let host = Host::new(root, 1, &Turn::default(), tx);
+        host.planning.store(true, Ordering::Release);
+        host.permission
+            .store(PermissionMode::Full.value(), Ordering::Relaxed);
+        smol::block_on(async {
+            assert_eq!(
+                host.handle(json!({"action":"start"})).await.unwrap()["planning"],
+                true
+            );
+            let launch = json!({"action":"before","name":"subagent","input":{"task":"read files"}});
+            assert_eq!(host.handle(launch).await, Ok(Value::Null));
+            let mut child =
+                json!({"action":"before","name":"read","agentId":"scoped-child","cwd":root});
+            assert_eq!(host.handle(child.clone()).await, Ok(Value::Null));
+            child["name"] = json!("write");
+            assert!(host.handle(child.clone()).await.is_err());
+            child["name"] = json!("shob_mcp");
+            assert!(host.handle(child.clone()).await.is_err());
+            host.planning.store(false, Ordering::Release);
+            assert!(host.handle(child.clone()).await.is_err());
+            child["name"] = json!("read");
+            child["cwd"] = json!(root.join("other"));
+            assert!(host.handle(child).await.is_err());
+        });
+        assert!(rx.is_empty());
     }
 
     #[test]

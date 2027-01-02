@@ -43,12 +43,14 @@ struct Active {
     anchored: bool,
     used_tokens: u64,
     context_window: u64,
-    system_prompt_tokens: u64,
-    system_context_tokens: u64,
-    system_tools_tokens: u64,
-    instruction_files_tokens: u64,
-    skills_tokens: u64,
-    messages_tokens: u64,
+    #[serde(default)]
+    conversation_only: bool,
+    system_prompt_tokens: Option<u64>,
+    system_context_tokens: Option<u64>,
+    system_tools_tokens: Option<u64>,
+    instruction_files_tokens: Option<u64>,
+    skills_tokens: Option<u64>,
+    messages_tokens: Option<u64>,
 }
 
 #[derive(Default)]
@@ -394,6 +396,8 @@ impl Inspector {
                 Some(a.context_window),
                 if a.anchored {
                     "Provider-calibrated"
+                } else if a.conversation_only {
+                    "Conversation estimate"
                 } else {
                     "Tokenizer estimate"
                 },
@@ -432,32 +436,40 @@ impl Inspector {
             return section;
         };
         let data = &report.transcript;
-        let section =
-            match &report.active {
-                Ok(_) if active.is_none() => section,
-                Ok(active) => {
-                    let rows = [
-                        ("Messages", active.messages_tokens),
-                        ("Instruction files", active.instruction_files_tokens),
-                        ("Tool definitions", active.system_tools_tokens),
-                        ("Skills", active.skills_tokens),
-                        ("System prompt", active.system_prompt_tokens),
-                        ("System context", active.system_context_tokens),
-                    ];
-                    section.children(rows.into_iter().map(|(label, n)| {
-                        contribution(label.into(), n, active.used_tokens, tokens)
+        let section = match &report.active {
+            Ok(_) if active.is_none() => section,
+            Ok(active) => {
+                let rows = [
+                    ("Messages", active.messages_tokens),
+                    ("Instruction files", active.instruction_files_tokens),
+                    ("Tool definitions", active.system_tools_tokens),
+                    ("Skills", active.skills_tokens),
+                    ("System prompt", active.system_prompt_tokens),
+                    ("System context", active.system_context_tokens),
+                ];
+                section
+                    .when(active.conversation_only, |section| {
+                        section.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(tokens.text_muted)
+                                .child("The Rust worker does not report a per-category split."),
+                        )
+                    })
+                    .children(rows.into_iter().filter_map(|(label, n)| {
+                        Some(contribution(label.into(), n?, active.used_tokens, tokens))
                     }))
-                }
-                Err(error) => section.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(tokens.text_muted)
-                        .child(format!(
-                            "Active split unavailable: {}",
-                            clip_tool_text(error, 160).0
-                        )),
-                ),
-            };
+            }
+            Err(error) => section.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(tokens.text_muted)
+                    .child(format!(
+                        "Active split unavailable: {}",
+                        clip_tool_text(error, 160).0
+                    )),
+            ),
+        };
         let (rows, empty) = match self.group {
             Group::Files => (&data.files, "No file reads or edits in this snapshot."),
             Group::Tools => (&data.tools, "No tool calls in this snapshot."),

@@ -936,6 +936,40 @@ fn loopback_plan_mode_blocks_writes_until_approval() {
 }
 
 #[test]
+#[ignore = "requires the Rust worker and the local streaming benchmark endpoint"]
+fn loopback_rust_plan_uses_desktop_approval() {
+    use agent_bridge::{AgentBridge, AgentEvent, PermissionMode, TurnMode, TurnPrompt};
+    let cwd = PathBuf::from(std::env::var_os("SHOB_BENCH_CWD").unwrap());
+    let file = cwd.join("rust-plan-marker.txt");
+    let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+    agent_bridge::set_wake(Arc::new(move |_| { let _ = wake_tx.try_send(()); }));
+    let mut bridge = AgentBridge::spawn_with_permissions(&cwd, None, Some("bench/fixture"), PermissionMode::Full).unwrap();
+    let mut run = |mode, text: &str| {
+        bridge.send_turn(TurnPrompt { text, enriched_input: None, resume: None, context: None, browser: None, system_prompt_suffix: None, mode, plan_revision: None, images: Default::default() }).unwrap();
+        let mut proposal = None;
+        loop {
+            wake_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            assert!(bridge.poll_requests().is_empty());
+            for event in bridge.poll() {
+                match event {
+                    AgentEvent::Done => return proposal,
+                    AgentEvent::Plan(plan) => assert!(proposal.replace(plan).is_none()),
+                    AgentEvent::Closed => panic!("session closed"),
+                    AgentEvent::Error(error) => panic!("{error}"),
+                    _ => {}
+                }
+            }
+        }
+    };
+    let proposal = run(TurnMode::Plan, "Plan the Rust fixture change.").expect("desktop plan proposal");
+    assert!(!file.exists(), "a write escaped Plan Mode");
+    assert!(!agent_plan::native_revision(&proposal.id));
+    assert_eq!(proposal.markdown, "# Rust fixture\n\nWrite and verify the Rust marker.");
+    run(TurnMode::ImplementPlan, &proposal.implementation_prompt());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "approved");
+}
+
+#[test]
 #[ignore = "requires the local streaming benchmark endpoint"]
 fn loopback_tool_latency_benchmark() {
     use crate::stream_timing as timing;

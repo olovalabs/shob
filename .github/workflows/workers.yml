@@ -25,7 +25,7 @@ jobs:
       - uses: ./.github/actions/build-desktop-runtime
         with:
           runner-image: ${{ inputs.runner }}
-      - name: Preserve worker permissions and digest
+      - name: Preserve worker permissions
         shell: bash
         working-directory: target/shob-desktop
         run: tar -czf worker.tar.gz "$(rustc --print host-tuple)"

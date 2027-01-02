@@ -1,0 +1,11 @@
+[package]
+name = "shob-pdf-renderer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+hayro = "0.10"
+
+[lints]
+workspace = true

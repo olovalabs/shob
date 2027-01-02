@@ -1,5 +1,5 @@
 name: Build Shob desktop runtime
-description: Prepare the native toolchain and compile the vendored worker before building Shob.
+description: Prepare the native toolchain and build the Rust worker before building Shob.
 
 inputs:
   check-only:
@@ -42,32 +42,21 @@ runs:
       working-directory: target/shob-desktop
       run: tar -xzf worker.tar.gz
 
-    # Git tree IDs include the pinned nightly, Bun lockfile, patches and native sources.
+    # The tree includes the pinned Rust engine and lockfile.
     - name: Identify desktop worker inputs
       if: inputs.check-only != '1' && inputs.download != 'true'
       id: worker
       shell: bash
       run: |
         echo "host=$(rustc --print host-tuple)" >> "$GITHUB_OUTPUT"
-        echo "tree=$(git rev-parse HEAD:runtime)" >> "$GITHUB_OUTPUT"
+        echo "tree=$(git rev-parse HEAD:tools/rust-agent)" >> "$GITHUB_OUTPUT"
 
     - uses: actions/cache/restore@v5
       id: desktop
       if: steps.worker.outcome == 'success'
       with:
         path: target/shob-desktop/${{ steps.worker.outputs.host }}
-        key: desktop-${{ inputs.runner-image }}-${{ steps.worker.outputs.host }}-${{ steps.worker.outputs.tree }}-${{ hashFiles('scripts/build-desktop-runtime.ts', '.github/actions/build-desktop-runtime/action.yml', '.github/actions/rust-build/action.yml') }}
-
-    - name: Install the worker's pinned Rust nightly without changing Shob's stable toolchain
-      if: steps.worker.outcome == 'success' && steps.desktop.outputs.cache-hit != 'true'
-      shell: bash
-      working-directory: runtime
-      run: rustup toolchain install --profile minimal --no-self-update
-
-    - uses: oven-sh/setup-bun@v2
-      if: steps.worker.outcome == 'success' && steps.desktop.outputs.cache-hit != 'true'
-      with:
-        bun-version: '1.4.5'
+        key: desktop-rust-${{ inputs.runner-image }}-${{ steps.worker.outputs.host }}-${{ steps.worker.outputs.tree }}-${{ hashFiles('.github/actions/build-desktop-runtime/action.yml', '.github/actions/rust-build/action.yml') }}
 
     - uses: actions/setup-python@v6
       if: steps.worker.outcome == 'success'
@@ -76,26 +65,23 @@ runs:
 
     - name: Compile the desktop worker from source
       if: steps.worker.outcome == 'success' && steps.desktop.outputs.cache-hit != 'true'
-      shell: pwsh
+      shell: bash
       run: |
-        if ($IsWindows) {
-          # Scope Ninja's MSVC environment to this step, not the x64 voice build.
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -property installationPath
-          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'amd64' }
-          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -SkipAutomaticLocation -Arch $arch -HostArch amd64
-        }
-        bun scripts/build-desktop-runtime.ts
+        set -euo pipefail
+        target="${{ steps.worker.outputs.host }}"
+        worker=shob-rust-agent
+        if [[ "$RUNNER_OS" == Windows ]]; then worker="$worker.exe"; fi
+        cargo build --locked --release --manifest-path tools/rust-agent/Cargo.toml --target "$target"
+        mkdir -p "target/shob-desktop/$target"
+        cp "$CARGO_TARGET_DIR/$target/release/$worker" "target/shob-desktop/$target/$worker"
 
-    # Run this gate after any runtime/UPSTREAM update, with the frozen Bun and
-    # native Cargo inputs used to build the exact worker being checked.
-    - name: Check offline desktop RPC compatibility and reliability
+    - name: Check offline Rust desktop RPC
       if: steps.worker.outcome == 'success'
       shell: pwsh
       run: |
         $target = rustc --print host-tuple
-        $worker = if ($IsWindows) { 'shob-worker.exe' } else { 'shob-worker' }
-        python -X utf8 scripts/check-desktop-runtime.py "$PWD/target/shob-desktop/$target/$worker"
+        $worker = if ($IsWindows) { 'shob-rust-agent.exe' } else { 'shob-rust-agent' }
+        python -X utf8 scripts/check-rust-agent.py "$PWD/target/shob-desktop/$target/$worker"
 
     - uses: actions/cache/save@v5
       if: steps.worker.outcome == 'success' && steps.desktop.outputs.cache-hit != 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

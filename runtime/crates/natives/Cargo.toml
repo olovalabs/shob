@@ -40,7 +40,7 @@ log = "0.4"
 memchr = "2.8.3"
 shob-vcs.workspace = true
 parking_lot.workspace = true
-hayro.workspace = true
+shob-pdf-renderer = { path = "../pdf-renderer" }
 pdf-inspector.workspace = true
 phf.workspace = true
 flume.workspace = true

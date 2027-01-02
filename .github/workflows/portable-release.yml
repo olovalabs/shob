@@ -81,8 +81,8 @@ jobs:
       - name: Build
         id: build
         env:
-          # Tagged Shob builds enable the updater and pin the voice cleanup engine.
-          SHOB_OFFICIAL_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '0' }}
+          # Manual release verification uses the same flags as a tagged build.
+          SHOB_OFFICIAL_RELEASE: ${{ (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && '1' || '0' }}
         run: cargo build --locked --release --timings -p shob
 
       - name: Sign macOS build
@@ -92,50 +92,11 @@ jobs:
           codesign --force --sign - "$binary"
           codesign --verify --strict "$binary"
 
-      - name: Verify embedded desktop RPC and reject TUI launch
-        if: env.PREBUILD != 'true'
-        shell: bash
-        run: |
-          python - <<'PY'
-          import json, os, subprocess, tempfile
-          from pathlib import Path
-          binary = Path(os.environ["CARGO_TARGET_DIR"], os.environ["CARGO_BUILD_TARGET"], "release",
-                        "shob.exe" if os.name == "nt" else "shob").resolve()
-          with tempfile.TemporaryDirectory() as data:
-              agent = Path(data, "agent")
-              agent.mkdir()
-              # RPC requires a model even when no prompt or provider request is sent.
-              provider = {"api": "openai-completions", "apiKey": "loopback",
-                          "baseUrl": "http://127.0.0.1:1/v1",
-                          "models": [{"id": "fixture", "name": "Local fixture"}]}
-              (agent / "models.yml").write_text(json.dumps({"providers": {"bench": provider}}))
-              env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR") if key in os.environ}
-              env.update(SHOB_DATA_DIR=data, SHOB_DISABLE_RESTORE="1", PATH="", HOME=data,
-                         USERPROFILE=data, TMPDIR=data, TMP=data, TEMP=data,
-                         PI_CONFIG_DIR=str(Path(data, "config")), PI_CODING_AGENT_DIR=str(agent))
-              result = subprocess.check_output([binary, "--verify-shob-runtime", "version"], cwd=data, env=env,
-                                               text=True, timeout=60)
-              package = Path("runtime/packages/coding-agent/package.json")
-              expected = "shob/" + json.loads(package.read_text(encoding="utf-8"))["version"]
-              assert result.strip() == expected, result
-              rpc = subprocess.check_output(
-                  [binary, "--verify-shob-runtime", "rpc"],
-                  input=json.dumps({"id": "smoke", "type": "get_state"}) + chr(10),
-                  cwd=data, env=env, encoding="utf-8", timeout=60,
-              )
-              messages = [json.loads(line) for line in rpc.splitlines()]
-              state = next(m for m in messages if m.get("id") == "smoke")
-              assert state["success"] and state["data"]["model"]["id"] == "fixture", state
-              denied = subprocess.run([binary, "tui"], cwd=data, env=env, stdin=subprocess.DEVNULL,
-                                      capture_output=True, text=True, timeout=15)
-              assert denied.returncode != 0 and "desktop-only" in denied.stderr, denied
-          PY
-
       - name: Collect embedded runtime, font, and voice licenses
         if: env.PREBUILD != 'true'
         shell: bash
         run: |
-          cat assets/THIRD-PARTY-RUNTIME-LICENSE runtime/packages/natives/THIRD-PARTY-NOTICES.txt \
+          cat assets/THIRD-PARTY-RUST-AGENT-LICENSE \
             runtime/crates/natives/data/LICENSE.dejavu \
             src/voice_call_heart/NOTICE src/voice_call_heart/LICENSE > THIRD-PARTY-RUNTIME-LICENSE
 
@@ -171,6 +132,19 @@ jobs:
           $exeHash = (Get-FileHash $binary -Algorithm SHA256).Hash.ToLower()
           "$zipHash  shob-$t.zip`n" | Out-File -FilePath "shob-$t.zip.sha256" -NoNewline -Encoding ascii
           "$exeHash  shob-$t.exe`n" | Out-File -FilePath "shob-$t.exe.sha256" -NoNewline -Encoding ascii
+
+      - uses: actions/setup-python@v6
+        if: env.PREBUILD != 'true'
+        with:
+          python-version: '3.13'
+
+      - name: Verify packaged desktop worker with an empty PATH
+        if: env.PREBUILD != 'true'
+        shell: bash
+        run: |
+          extension=tar.gz
+          if [[ "$RUNNER_OS" == Windows ]]; then extension=zip; fi
+          python scripts/check-portable-release.py "shob-$CARGO_BUILD_TARGET.$extension" "$CARGO_BUILD_TARGET"
 
       - name: Save portable packages
         if: env.PREBUILD != 'true'

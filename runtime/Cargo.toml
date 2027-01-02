@@ -10,6 +10,7 @@ members = [
    "crates/edit",
    "crates/iso",
    "crates/natives",
+   "crates/pdf-renderer",
    "crates/predict",
    "crates/shell",
    "crates/vcs",
@@ -338,7 +339,6 @@ clap = { version = "4", features = ["derive", "env"] }
 # ──────────────────────────────────────────────────────────────────────────────
 # Text Processing & Parsing
 # ──────────────────────────────────────────────────────────────────────────────
-hayro = "0.10"
 pdf-inspector = "1"
 regex = "1"
 fontdue = { version = "0.9", default-features = false }

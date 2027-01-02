@@ -186,6 +186,31 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             # Artificial provider wait is part of the workload, not a timing assertion.
             if self.server.workflow_provider_delay:
                 time.sleep(self.server.workflow_provider_delay)
+        elif prompt == "Plan the Rust fixture change.":
+            advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
+            system = "\n".join(message["content"] for message in messages
+                               if message["role"] in ("system", "developer"))
+            if "propose_plan" not in advertised or "Plan Mode is active." not in system:
+                self.send_error(400, "Missing the desktop Plan Mode tool or instructions")
+                return
+            last = messages[-1]
+            if last["role"] != "tool":
+                tools = [("write", {"path": "rust-plan-marker.txt", "content": "unauthorized"})]
+            elif "Plan Mode only permits" in last["content"]:
+                tools = [("propose_plan", {"markdown": "# Rust fixture\n\nWrite and verify the Rust marker."})]
+            elif "Write and verify the Rust marker." in last["content"]:
+                answer = "Ready for approval."
+            else:
+                self.send_error(400, "Unexpected Rust Plan Mode tool result")
+                return
+        elif prompt is not None and prompt.startswith("Implement this approved plan."):
+            if "# Rust fixture\n\nWrite and verify the Rust marker." not in prompt:
+                self.send_error(400, "Missing the approved Rust plan")
+                return
+            if messages[-1]["role"] != "tool":
+                tools = [("write", {"path": "rust-plan-marker.txt", "content": "approved"})]
+            else:
+                answer = "Done."
         elif "Plan the fixture change." in prompts:
             advertised = {tool["function"]["name"] for tool in body.get("tools", [])}
             if not {"propose", "read", "grep", "write", "edit", "lsp"} <= advertised or {
@@ -388,6 +413,10 @@ def main():
     only.add_argument("--tools-only", action="store_true", help="run only the native tool latency baselines")
     only.add_argument("--tool-feedback", action="store_true", help="measure headless GPUI tool feedback")
     only.add_argument("--tool-workflow", action="store_true", help="compare separate calls, grouped calls, and context grep")
+    only.add_argument("--rust-worker", metavar="WORKER", type=lambda value: str(Path(value).resolve()),
+                      help="verify actual desktop bridge prewarming and session restore with the Rust worker")
+    only.add_argument("--rust-bundled", action="store_true",
+                      help="verify a desktop test executable with a bundled Rust worker")
     parser.add_argument("--workflow-provider-delay-ms", type=int, default=0,
                         help="simulate 0–500 ms of model latency per request (default: 0)")
     args = parser.parse_args()
@@ -444,6 +473,21 @@ def main():
                    PI_CODING_AGENT_SESSION_DIR=str(Path(tmp, "sessions")),
                    SHOB_DATA_DIR=str(Path(tmp, "shob")), SHOB_DISABLE_RESTORE="1",
                    SHOB_BENCH_CWD=str(cwd))
+        if args.rust_worker or args.rust_bundled:
+            (config / "models.json").write_text(json.dumps({"providers": {
+                name: providers[name] for name in ("bench", "bench-second")
+            }}), encoding="utf-8")
+            if args.rust_worker:
+                env["SHOB_RUST_AGENT_WORKER"] = args.rust_worker
+            subprocess.run([args.test_executable, "loopback_provider_switch_keeps_context",
+                            "--ignored", "--nocapture"], env=env, check=True, timeout=30)
+            prompts = [prompt for _, prompt in server.requests]
+            assert prompts == ["Remember the switch fixture.", "Check switched provider history."], prompts
+            print("Desktop bridge prewarming, switching providers, and resuming Rust history passed.")
+            subprocess.run([args.test_executable, "loopback_rust_plan_uses_desktop_approval",
+                            "--ignored", "--nocapture"], env=env, check=True, timeout=30)
+            print("Desktop Plan Mode blocked writes until approval with the Rust worker.")
+            return
         if args.tool_feedback:
             env["SHOB_STREAM_TIMINGS"] = "1"
             subprocess.run([args.test_executable, "tool_feedback_frame_benchmark", "--ignored", "--nocapture"],

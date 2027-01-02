@@ -7,7 +7,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use smol::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use std::{
     fs::File,
-    io::{Read, Seek},
+    io::{Read, Seek, Write},
     path::{Component, Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -195,20 +195,40 @@ fn snapshot(mut file: File) -> Result<File, &'static str> {
     Ok(snapshot)
 }
 
+pub(crate) fn pdf_worker() -> anyhow::Result<()> {
+    let mut input = std::io::stdin().lock();
+    let mut page = [0; 4];
+    input.read_exact(&mut page)?;
+    let page = u32::from_be_bytes(page);
+    anyhow::ensure!(page > 0, "Invalid PDF page request");
+    let mut bytes = Vec::new();
+    input.take(MAX_PDF + 1).read_to_end(&mut bytes)?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_PDF && bytes.starts_with(b"%PDF-"),
+        "Invalid PDF snapshot"
+    );
+    let image = shob_pdf_renderer::render_page(bytes, page, 1280)?;
+    anyhow::ensure!(image.png.len() as u64 <= MAX_RASTER, "Invalid page image");
+    let mut output = std::io::stdout().lock();
+    output.write_all(&image.page_count.to_be_bytes())?;
+    output.write_all(&image.png)?;
+    output.flush()?;
+    Ok(())
+}
+
 async fn pdf(snapshot: &File, page: u32) -> Result<(Arc<RenderImage>, u32), &'static str> {
-    let (mut worker, scratch) = crate::shob_runtime::start_isolated(
-        crate::shob_runtime::command().map_err(|_| "PDF renderer unavailable.")?,
-        "pdf-page",
-    )
-    .map_err(|_| "Could not start the PDF renderer.")?;
+    let binary = std::env::current_exe().map_err(|_| "PDF renderer unavailable.")?;
+    let (mut worker, _scratch) =
+        crate::shob_runtime::start_isolated(std::process::Command::new(binary), "--pdf-worker")
+            .map_err(|_| "Could not start the PDF renderer.")?;
     let mut input = snapshot.try_clone().map_err(|_| PDF_ERROR)?;
     input.rewind().map_err(|_| PDF_ERROR)?;
-    let mut copy = File::create_new(scratch.path().join("document.pdf")).map_err(|_| PDF_ERROR)?;
-    std::io::copy(&mut input, &mut copy).map_err(|_| PDF_ERROR)?;
-    drop(copy);
     let mut stdin = worker.stdin.take().ok_or(PDF_ERROR)?;
     stdin
         .write_all(&page.to_be_bytes())
+        .await
+        .map_err(|_| PDF_ERROR)?;
+    smol::io::copy(smol::fs::File::from(input), &mut stdin)
         .await
         .map_err(|_| PDF_ERROR)?;
     drop(stdin);

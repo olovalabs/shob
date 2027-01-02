@@ -807,9 +807,8 @@ impl RpcAgentBridge {
     ) -> Result<Self, String> {
         let events = Arc::new(EventQueue::default());
         let (request_tx, requests) = smol::channel::bounded(16);
-        let mut host = Host::new(cwd, trace_id, &browser, request_tx);
-        host.native_plan = binary.is_none();
-        let host = Arc::new(host);
+        let rust = binary.is_none();
+        let host = Arc::new(Host::new(cwd, trace_id, &browser, request_tx));
         let worker_host = host.clone();
         let (stop, stopped) = mpsc::sync_channel(4);
         let writer_stop = stop.clone();
@@ -829,9 +828,10 @@ impl RpcAgentBridge {
         let cleanup = Arc::new(Cleanup::default());
         let cleaned = Arc::clone(&cleanup);
         let installed = binary.is_some();
+        let stats_supported = !installed && !rust;
         if installed {
             writer.send_json(json!({"type":"get_available_thinking_levels","id":"shob-levels"}))?;
-        } else {
+        } else if stats_supported {
             request_session_stats(&writer)?;
         }
         let compacting = Arc::new(AtomicBool::new(false));
@@ -875,12 +875,25 @@ impl RpcAgentBridge {
                     None => crate::shob_runtime::command().map_err(io::Error::other)?,
                 };
                 let dir = tempfile::tempdir()?;
-                Host::configure(&mut command, dir.path(), installed)?;
-                let (root, saved) = if prewarm {
+                Host::configure(&mut command, dir.path(), installed, rust)?;
+                if prewarm {
                     command.arg("--prewarm");
-                    crate::shob_storage::parked_rpc_session(&worker_cwd, session.as_deref())?
+                }
+                let (root, saved, import) = if rust {
+                    let storage =
+                        crate::shob_storage::rust_rpc_session(&worker_cwd, session.as_deref())?;
+                    (storage.root, storage.saved, storage.import)
                 } else {
-                    crate::shob_storage::rpc_session(&worker_cwd, session.as_deref(), installed)?
+                    let (root, saved) = if prewarm {
+                        crate::shob_storage::parked_rpc_session(&worker_cwd, session.as_deref())?
+                    } else {
+                        crate::shob_storage::rpc_session(
+                            &worker_cwd,
+                            session.as_deref(),
+                            installed,
+                        )?
+                    };
+                    (root, saved, false)
                 };
                 worker_host
                     .resumed
@@ -893,7 +906,16 @@ impl RpcAgentBridge {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
                 if let Some(saved) = &saved {
-                    command.arg("--session").arg(saved);
+                    if rust {
+                        command
+                            .arg("--session")
+                            .arg(session.as_deref().expect("saved session ID"));
+                        if import {
+                            command.arg("--import-pi-session").arg(saved);
+                        }
+                    } else {
+                        command.arg("--session").arg(saved);
+                    }
                 }
                 if let Some(model) = &model {
                     command.args(["--model", model]);
@@ -993,7 +1015,7 @@ impl RpcAgentBridge {
                 let mut completion = worker_rpc::Completion::default();
                 let mut workers = worker_rpc::WorkerStreams::default();
                 let mut chunks = worker_rpc::Chunks::default();
-                let mut stats_pending = !installed;
+                let mut stats_pending = stats_supported;
                 let mut refresh_stats = false;
                 let mut protocol_confirmed = false;
                 let mut streaming_confirmed = false;
@@ -1007,7 +1029,7 @@ impl RpcAgentBridge {
                         let result = if installed {
                             pipe.write_all(b"{\"id\":\"shob-hook\",\"type\":\"get_commands\"}\n")
                         } else {
-                            worker_rpc::handshake(pipe)
+                            worker_rpc::handshake(pipe, true)
                         };
                         if let Err(err) = result {
                             break Some(err.to_string());
@@ -1119,17 +1141,22 @@ impl RpcAgentBridge {
                         if !installed && !(protocol_confirmed && streaming_confirmed) {
                             break Some("The agent did not confirm Shob RPC v2 and delta streaming. No prompt was sent.".into());
                         }
-                        if record["success"] != true
-                            || !record["data"]["commands"]
+                        let approval_ready = if rust {
+                            record["command"] == "get_available_commands"
+                                && record["data"]["toolApproval"] == "host"
+                                && record["data"]["sessionFormat"] == 4
+                        } else {
+                            record["data"]["commands"]
                                 .as_array()
                                 .is_some_and(|commands| {
                                     commands.iter().any(|c| {
                                         c["name"] == "shob-native-v1" && c["source"] == "extension"
                                     })
                                 })
-                        {
+                        };
+                        if record["success"] != true || !approval_ready {
                             break Some(
-                                "Agent did not load Shob's approval extension. No prompt was sent."
+                                "Agent did not confirm Shob's tool approval integration. No prompt was sent."
                                     .into(),
                             );
                         }
@@ -1407,7 +1434,7 @@ impl RpcAgentBridge {
                             continue;
                         }
                         let project_start = std::time::Instant::now();
-                        if !installed
+                        if stats_supported
                             && record["type"] == "compaction_end"
                             && record["reason"] != "manual"
                             && record["result"].is_object()
@@ -1452,6 +1479,8 @@ impl RpcAgentBridge {
                                 }
                                 if !installed {
                                     workers.clear();
+                                }
+                                if stats_supported {
                                     turns_since_stats = turns_since_stats.saturating_add(1);
                                     // Totals scan the full session; live deltas cover ordinary turns.
                                     if turns_since_stats >= 8 && !stats_pending {
@@ -1475,7 +1504,7 @@ impl RpcAgentBridge {
                             if !installed && let AgentEvent::Usage(usage) = &event {
                                 accounting.observe(usage);
                             }
-                            if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL || (!installed && name == "propose"))
+                            if matches!(&event, AgentEvent::ToolStart{name,..}|AgentEvent::ToolUpdate{name,..} if name==crate::agent_plan::TOOL || (worker_host.native_plan && name == "propose"))
                             {
                                 continue;
                             }
@@ -1668,7 +1697,7 @@ impl RpcAgentBridge {
     }
 
     pub(crate) fn uses_native_plan(&self) -> bool {
-        self.binary.is_none()
+        self.host.native_plan
     }
 
     pub(crate) fn set_native_plan(&self, enabled: bool) -> Option<Result<(), String>> {

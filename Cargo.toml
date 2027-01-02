@@ -29,6 +29,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 getrandom = "0.4"
 sha2 = "0.10"
 smol = "2"
+shob-pdf-renderer = { path = "runtime/crates/pdf-renderer" }
 html5ever = "0.27"
 markup5ever_rcdom = "0.3"
 httparse = "1"
@@ -100,7 +101,6 @@ uds_windows = "1.2"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
-serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 zstd = { version = "0.13", default-features = false }

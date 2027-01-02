@@ -263,6 +263,11 @@ fn main() -> Result<ExitCode> {
         }
         None => run_gui(),
         Some("--verify-shob-runtime" | "--verify-omp-runtime") => cli::verify_shob_runtime(args.skip(1)),
+        Some("import-agent-credentials") => cli::import_agent_credentials(args.skip(1)),
+        Some("--pdf-worker") => {
+            anyhow::ensure!(args.nth(1).is_none(), "Unexpected PDF worker argument");
+            file_preview::media::pdf_worker()
+        }
         Some("tui") => anyhow::bail!("Shob is desktop-only. Run `shob` to open the desktop."),
         Some(command) => anyhow::bail!("Unknown Shob command {command:?}; see `shob --help`."),
     }

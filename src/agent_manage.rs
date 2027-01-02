@@ -331,6 +331,11 @@ impl Manage {
                 if !poll { this.request = None; }
                 match response {
                     Ok(mut reply) => {
+                        if let Data::Mcp(servers) = &mut reply.data
+                            && let Some(url) = servers.take_browser_url()
+                        {
+                            cx.open_url(&url);
+                        }
                         if matches!(action, "mcpAdd" | "mcpEdit") { this.server = None; }
                         if poll && let Some(old) = &mut this.reply {
                             if old.context == reply.context && match (&old.data, &reply.data) {
